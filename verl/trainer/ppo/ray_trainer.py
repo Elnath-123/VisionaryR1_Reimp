@@ -529,6 +529,51 @@ class RayPPOTrainer:
                 dump_path=rollout_data_dir,
             )
 
+    def _log_caption_rollout_data(
+        self, batch: DataProto, reward_extra_infos_dict: dict, timing_raw: dict, caption_rollout_data_dir: str
+    ):
+        """Log second (caption) rollout data to disk in the same format as _log_rollout_data.
+
+        Args:
+            batch (DataProto): The batch after balance_batch and reward computation.
+            reward_extra_infos_dict (dict): Must contain 'caption_reward' key.
+            timing_raw (dict): Timing information for profiling.
+            caption_rollout_data_dir (str): Directory path to save the caption rollout data.
+        """
+        with marked_timer("dump_caption_rollout_generations", timing_raw, color="green"):
+            n = len(batch)
+            # Re-extract <info> content from first-rollout responses as inputs.
+            # Re-decode here (instead of reusing the local _captions variable) so that
+            # the order is consistent with batch after balance_batch reordering.
+            inputs = []
+            for i in range(n):
+                resp_ids = batch.batch["responses"][i]
+                resp_text = self.tokenizer.decode(resp_ids, skip_special_tokens=True)
+                inputs.append(_extract_tag_content(resp_text, "info"))
+
+            # caption_response was stored into extra_info before balance_batch,
+            # so it is already correctly reordered alongside the rest of batch.
+            outputs = [
+                batch.non_tensor_batch["extra_info"][i].get("caption_response", "")
+                for i in range(n)
+            ]
+
+            sample_gts = [
+                item.non_tensor_batch.get("reward_model", {}).get("ground_truth", None)
+                for item in batch
+            ]
+
+            caption_rewards = list(reward_extra_infos_dict.get("caption_reward", [0.0] * n))
+
+            self._dump_generations(
+                inputs=inputs,
+                outputs=outputs,
+                gts=sample_gts,
+                scores=caption_rewards,
+                reward_extra_infos_dict={"caption_reward": caption_rewards},
+                dump_path=caption_rollout_data_dir,
+            )
+
     def _maybe_log_val_generations(self, inputs, outputs, scores):
         """Log a table of validation samples to the configured logger (wandb or swanlab)"""
 
@@ -1754,6 +1799,11 @@ class RayPPOTrainer:
                     rollout_data_dir = self.config.trainer.get("rollout_data_dir", None)
                     if rollout_data_dir:
                         self._log_rollout_data(batch, reward_extra_infos_dict, timing_raw, rollout_data_dir)
+
+                    # Log second (caption) rollout generations if enabled
+                    caption_rollout_data_dir = self.config.trainer.get("caption_rollout_data_dir", None)
+                    if caption_rollout_data_dir:
+                        self._log_caption_rollout_data(batch, reward_extra_infos_dict, timing_raw, caption_rollout_data_dir)
 
                 # validate
                 if (

@@ -5,6 +5,7 @@ set -x
 project_name="Verl"
 experiment_name="VisionaryR1-reimp"
 rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/rollout_examples
+caption_rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/caption_rollout_examples
 validation_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/validation_examples
 default_local_dir=${RQHOME}/logs/${project_name}/${experiment_name}/checkpoints
 
@@ -63,6 +64,7 @@ python3 -m verl.trainer.main_ppo \
     trainer.val_before_train=False \
     trainer.logger="['console','wandb']" \
     trainer.rollout_data_dir=${rollout_data_dir} \
+    trainer.caption_rollout_data_dir=${caption_rollout_data_dir} \
     trainer.validation_data_dir=${validation_data_dir} \
     trainer.default_local_dir=${default_local_dir} \
     trainer.project_name=${project_name} \
