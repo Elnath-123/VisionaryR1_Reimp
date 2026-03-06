@@ -542,14 +542,29 @@ class RayPPOTrainer:
         """
         with marked_timer("dump_caption_rollout_generations", timing_raw, color="green"):
             n = len(batch)
-            # Re-extract <info> content from first-rollout responses as inputs.
-            # Re-decode here (instead of reusing the local _captions variable) so that
-            # the order is consistent with batch after balance_batch reordering.
+            # Reconstruct the full second-rollout prompt for each sample so the log
+            # faithfully shows system prompt + question + caption (all three parts).
+            # We re-decode here (not reuse the pre-balance_batch _captions variable)
+            # so the order stays consistent after balance_batch reordering.
             inputs = []
             for i in range(n):
                 resp_ids = batch.batch["responses"][i]
                 resp_text = self.tokenizer.decode(resp_ids, skip_special_tokens=True)
-                inputs.append(_extract_tag_content(resp_text, "info"))
+                cap = _extract_tag_content(resp_text, "info")
+                if not cap.strip():
+                    # No valid <info> block — second rollout was not executed for this sample.
+                    inputs.append("")
+                    continue
+                extra_info = batch.non_tensor_batch["extra_info"][i]
+                question = re.sub(r"<image>", "", extra_info.get("question", "")).strip()
+                messages = [
+                    {"role": "system", "content": SECOND_ROLLOUT_SYSTEM_PROMPT},
+                    {"role": "user", "content": f"Input Format:\nText:{cap}\nQuestion:{question}"},
+                ]
+                prompt_str = self.tokenizer.apply_chat_template(
+                    messages, tokenize=False, add_generation_prompt=True
+                )
+                inputs.append(prompt_str)
 
             # caption_response was stored into extra_info before balance_batch,
             # so it is already correctly reordered alongside the rest of batch.
@@ -755,7 +770,6 @@ class RayPPOTrainer:
             # Store original inputs
             input_ids = test_batch.batch["prompts"]
             # TODO: Can we keep special tokens except for padding tokens?
-            breakpoint()
             input_texts = [self.tokenizer.decode(ids, skip_special_tokens=True) for ids in input_ids]
             sample_inputs.extend(input_texts)
             sample_uids.extend(test_batch.non_tensor_batch["uid"])

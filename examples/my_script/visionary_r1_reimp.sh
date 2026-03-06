@@ -64,7 +64,7 @@ python3 -m verl.trainer.main_ppo \
     trainer.val_before_train=False \
     trainer.logger="['console','wandb']" \
     trainer.rollout_data_dir=${rollout_data_dir} \
-    trainer.caption_rollout_data_dir=${caption_rollout_data_dir} \
+    +trainer.caption_rollout_data_dir=${caption_rollout_data_dir} \
     trainer.validation_data_dir=${validation_data_dir} \
     trainer.default_local_dir=${default_local_dir} \
     trainer.project_name=${project_name} \

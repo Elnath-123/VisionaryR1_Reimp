@@ -5,6 +5,7 @@ set -x
 project_name="Verl"
 experiment_name="VisionaryR1-reimp-debug"
 rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/rollout_examples
+caption_rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/caption_rollout_examples
 validation_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/validation_examples
 default_local_dir=${RQHOME}/logs/${project_name}/${experiment_name}/checkpoints
 
@@ -12,8 +13,6 @@ train_files=${RQHOME}/datasets/geo3k/data_processed_wo_instruction_prompt/train.
 val_files=${RQHOME}/datasets/geo3k/data_processed_wo_instruction_prompt/test.parquet
 actor_rollout_ref_model_path=${RQHOME}/models/Qwen2.5-VL-3B-Instruct
 custom_reward_fn_path=${RQHOME}/repos/verl/verl/utils/reward_score/two_rollout_reward.py
-
-val_before_train=True
 
 export MASTER_PORT=12121
 export WANDB_API_KEY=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
@@ -62,9 +61,10 @@ python3 -m verl.trainer.main_ppo \
     custom_reward_function.path=${custom_reward_fn_path} \
     reward_model.use_reward_loop=False \
     trainer.critic_warmup=0 \
-    trainer.val_before_train=${val_before_train} \
+    trainer.val_before_train=False \
     trainer.logger="['console','wandb']" \
     trainer.rollout_data_dir=${rollout_data_dir} \
+    +trainer.caption_rollout_data_dir=${caption_rollout_data_dir} \
     trainer.validation_data_dir=${validation_data_dir} \
     trainer.default_local_dir=${default_local_dir} \
     trainer.project_name=${project_name} \
