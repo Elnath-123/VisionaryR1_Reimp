@@ -4,12 +4,12 @@ set -x
 
 project_name="Verl"
 experiment_name="VisionaryR1-reimp"
-rollout_data_dir=${RQHOME}/${project_name}/${experiment_name}/rollout_examples
-validation_data_dir=${RQHOME}/${project_name}/${experiment_name}/validation_examples
-default_local_dir=${RQHOME}/${project_name}/${experiment_name}/checkpoints
+rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/rollout_examples
+validation_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/validation_examples
+default_local_dir=${RQHOME}/logs/${project_name}/${experiment_name}/checkpoints
 
-train_files=${RQHOME}/datasets/geo3k/data_processed/train.parquet
-val_files=${RQHOME}/datasets/geo3k/data_processed/test.parquet
+train_files=${RQHOME}/datasets/geo3k/data_processed_wo_instruction_prompt/train.parquet
+val_files=${RQHOME}/datasets/geo3k/data_processed_wo_instruction_prompt/test.parquet
 actor_rollout_ref_model_path=${RQHOME}/models/Qwen2.5-VL-3B-Instruct
 custom_reward_fn_path=${RQHOME}/repos/verl/verl/utils/reward_score/two_rollout_reward.py
 
@@ -20,7 +20,7 @@ MINI_TRAIN_BS=32
 TP_SIZE=2
 NNODES=1
 N_GPUS=8
-ROLLOUT_N=4
+ROLLOUT_N=8
 
 python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=grpo \
@@ -69,6 +69,6 @@ python3 -m verl.trainer.main_ppo \
     trainer.experiment_name=${experiment_name} \
     trainer.n_gpus_per_node=${N_GPUS} \
     trainer.nnodes=${NNODES} \
-    trainer.save_freq=50 \
-    trainer.test_freq=-1 \
-    trainer.total_epochs=15 $@
+    trainer.save_freq=10 \
+    trainer.test_freq=10 \
+    trainer.total_epochs=20 $@

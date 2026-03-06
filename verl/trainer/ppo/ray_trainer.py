@@ -671,6 +671,7 @@ class RayPPOTrainer:
             sample_gts.extend(ground_truths)
 
             test_gen_batch = self._get_gen_batch(test_batch)
+            self._inject_first_rollout_system_prompt(test_gen_batch)
             test_gen_batch.meta_info = {
                 "eos_token_id": self.tokenizer.eos_token_id,
                 "pad_token_id": self.tokenizer.pad_token_id,
@@ -709,6 +710,7 @@ class RayPPOTrainer:
             # Store original inputs
             input_ids = test_batch.batch["prompts"]
             # TODO: Can we keep special tokens except for padding tokens?
+            breakpoint()
             input_texts = [self.tokenizer.decode(ids, skip_special_tokens=True) for ids in input_ids]
             sample_inputs.extend(input_texts)
             sample_uids.extend(test_batch.non_tensor_batch["uid"])
@@ -1308,21 +1310,41 @@ class RayPPOTrainer:
     def _inject_first_rollout_system_prompt(self, gen_batch: "DataProto") -> None:
         """Replace the system prompt in gen_batch with FIRST_ROLLOUT_SYSTEM_PROMPT (in-place).
 
-        Also replaces the user message with the clean question from extra_info,
-        stripping the original chain-of-thought instructions that conflict with the new prompt.
+        Also replaces the user message text with the clean question from extra_info,
+        while preserving embedded image/video objects in the content list so that
+        the first rollout receives real visual tokens rather than bare <image> text.
         """
         raw_prompts = gen_batch.non_tensor_batch["raw_prompt"]
         extra_infos = gen_batch.non_tensor_batch.get("extra_info", None)
         for i in range(len(raw_prompts)):
             messages = list(raw_prompts[i])
-            # Retrieve the clean question (may contain <image> token for multimodal)
+            # Retrieve the clean question text from extra_info.
             if extra_infos is not None:
-                question = extra_infos[i].get("question", "")
+                question_raw = extra_infos[i].get("question", "")
             else:
-                question = messages[-1]["content"] if messages else ""
+                question_raw = messages[-1]["content"] if messages else ""
+
+            # Find the original user message to extract any embedded image/video objects.
+            orig_user_content = None
+            for msg in messages:
+                if msg.get("role") == "user":
+                    orig_user_content = msg.get("content")
+                    break
+
+            if isinstance(orig_user_content, list):
+                # Multimodal: keep image/video items from the original content list and
+                # append the clean question text (strip <image>/<video> string placeholders
+                # since the actual objects are already present in media_items).
+                media_items = [item for item in orig_user_content if item.get("type") in ("image", "video")]
+                question_text = re.sub(r"<image>|<video>", "", question_raw).strip()
+                new_user_content = media_items + [{"type": "text", "text": question_text}]
+            else:
+                # Text-only fallback: use the question string as-is.
+                new_user_content = question_raw
+
             raw_prompts[i] = [
                 {"role": "system", "content": FIRST_ROLLOUT_SYSTEM_PROMPT},
-                {"role": "user", "content": question},
+                {"role": "user", "content": new_user_content},
             ]
         gen_batch.non_tensor_batch["raw_prompt"] = raw_prompts
 
@@ -1670,6 +1692,9 @@ class RayPPOTrainer:
 
                         if reward_extra_infos_dict:
                             batch.non_tensor_batch.update({k: np.array(v) for k, v in reward_extra_infos_dict.items()})
+                            # Log per-component reward means to wandb
+                            for key, lst in reward_extra_infos_dict.items():
+                                metrics[f"reward/{key}/mean"] = float(np.mean(lst))
 
                         # compute rewards. apply_kl_penalty if available
                         if self.config.algorithm.use_kl_in_reward:
