@@ -1,9 +1,17 @@
 set -x
 # Some models are optimized by vllm ascend. While in some case, e.g. rlhf training, 
 # the optimized model may not be suitable. In this case, set this value to 0 to disable the optimized model.
+
 project_name="Verl"
 experiment_name="VisionaryR1-reimp"
+rollout_data_dir=${RQHOME}/${project_name}/${experiment_name}/rollout_examples
+validation_data_dir=${RQHOME}/${project_name}/${experiment_name}/validation_examples
+default_local_dir=${RQHOME}/${project_name}/${experiment_name}/checkpoints
 
+train_files=${RQHOME}/datasets/geo3k/data_processed/train.parquet
+val_files=${RQHOME}/datasets/geo3k/data_processed/test.parquet
+actor_rollout_ref_model_path=${RQHOME}/models/Qwen2.5-VL-3B-Instruct
+custom_reward_fn_path=${RQHOME}/repos/verl/verl/utils/reward_score/two_rollout_reward.py
 
 export MASTER_PORT=12121
 export WANDB_API_KEY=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
@@ -16,15 +24,15 @@ ROLLOUT_N=4
 
 python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=grpo \
-    data.train_files=/root/paddlejob/workspace/env_run/output/rqli/datasets/geo3k/data_processed/train.parquet \
-    data.val_files=/root/paddlejob/workspace/env_run/output/rqli/datasets/geo3k/data_processed/test.parquet \
+    data.train_files=${train_files} \
+    data.val_files=${val_files} \
     data.train_batch_size=${TRAIN_BS} \
     data.max_prompt_length=16384 \
     data.max_response_length=2048 \
     data.filter_overlong_prompts=True \
     data.truncation='error' \
     data.image_key=images \
-    actor_rollout_ref.model.path=/root/paddlejob/workspace/env_run/output/rqli/models/Qwen2.5-VL-3B-Instruct \
+    actor_rollout_ref.model.path=${actor_rollout_ref_model_path}\
     actor_rollout_ref.actor.optim.lr=1e-6 \
     actor_rollout_ref.model.use_remove_padding=True \
     actor_rollout_ref.actor.ppo_mini_batch_size=${MINI_TRAIN_BS} \
@@ -49,12 +57,16 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=1 \
     actor_rollout_ref.ref.fsdp_config.param_offload=True \
     algorithm.use_kl_in_reward=False \
-    custom_reward_function.path=/root/paddlejob/workspace/env_run/output/rqli/repos/verl/verl/utils/reward_score/two_rollout_reward.py \
+    custom_reward_function.path=${custom_reward_fn_path} \
+    reward_model.use_reward_loop=False \
     trainer.critic_warmup=0 \
     trainer.val_before_train=False \
     trainer.logger="['console','wandb']" \
-    trainer.project_name='Verl' \
-    trainer.experiment_name='VisionaryR1-reimp' \
+    trainer.rollout_data_dir=${rollout_data_dir} \
+    trainer.validation_data_dir=${validation_data_dir} \
+    trainer.default_local_dir=${default_local_dir} \
+    trainer.project_name=${project_name} \
+    trainer.experiment_name=${experiment_name} \
     trainer.n_gpus_per_node=${N_GPUS} \
     trainer.nnodes=${NNODES} \
     trainer.save_freq=50 \
