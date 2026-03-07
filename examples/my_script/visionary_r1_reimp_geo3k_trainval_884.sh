@@ -1,6 +1,8 @@
 set -x
 # Some models are optimized by vllm ascend. While in some case, e.g. rlhf training, 
 # the optimized model may not be suitable. In this case, set this value to 0 to disable the optimized model.
+unset_proxy
+export https_proxy=http://agent.baidu.com:8891
 
 project_name="Verl"
 experiment_name=$(basename "$0" .sh)

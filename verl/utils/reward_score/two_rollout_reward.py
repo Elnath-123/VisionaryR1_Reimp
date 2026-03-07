@@ -160,8 +160,8 @@ def compute_score(
 
     Args:
         data_source: Dataset identifier (unused here, kept for interface compat).
-        solution_str: Decoded response string from the main rollout.
-        ground_truth: Ground-truth answer string.
+        solution_str: Decoded response string from the main rollout, may contain format.
+        ground_truth: Ground-truth answer string without format<answer></answer>.
         extra_info: Per-sample side-channel dict.  Must contain
             ``"caption_response"`` (str) – the decoded text of the second
             rollout response, injected by the training loop before balance_batch.
@@ -175,8 +175,9 @@ def compute_score(
         dict with keys ``score``, ``accuracy_reward``, ``format_reward``,
         ``caption_reward``.
     """
+
     extracted_solution = extract_answer(solution_str)
-    extracted_gt = extract_answer(ground_truth)
+    extracted_gt = ground_truth
     acc = compute_accuracy_reward(extracted_solution, extracted_gt)
     fmt = compute_format_reward(solution_str)
 
