@@ -1652,6 +1652,17 @@ class RayPPOTrainer:
                                 [{} for _ in range(_batch_size)], dtype=object
                             )
                         for _i in range(_batch_size):
+                            # IMPORTANT: DataProto.repeat() uses np.repeat() on object arrays,
+                            # which is a shallow copy — all rollout_n copies of the same original
+                            # sample share the SAME Python dict object. If we mutate the dict
+                            # in-place (e.g. setting "caption_response"), the change propagates
+                            # to every copy of that sample, including copies whose first-rollout
+                            # response had no valid <info> block. This would incorrectly assign
+                            # a non-empty caption_response to samples that never went through the
+                            # second rollout, potentially corrupting their caption_reward.
+                            # Fix: replace the shared dict with a fresh shallow copy before
+                            # writing, so each position in the batch has its own independent dict.
+                            batch.non_tensor_batch["extra_info"][_i] = {**batch.non_tensor_batch["extra_info"][_i]}
                             batch.non_tensor_batch["extra_info"][_i]["caption_response"] = ""
                         if _second_responses_text is not None:
                             for _j, _idx in enumerate(_valid_indices):

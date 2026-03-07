@@ -3,7 +3,9 @@ set -x
 # the optimized model may not be suitable. In this case, set this value to 0 to disable the optimized model.
 
 project_name="Verl"
-experiment_name="VisionaryR1-reimp"
+experiment_name=$(basename "$0" .sh)
+echo "experiment_name: $experiment_name"
+
 rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/rollout_examples
 caption_rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/caption_rollout_examples
 validation_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/validation_examples
@@ -59,6 +61,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.ref.fsdp_config.param_offload=True \
     algorithm.use_kl_in_reward=False \
     custom_reward_function.path=${custom_reward_fn_path} \
+    custom_reward_function.name=compute_score \
     reward_model.use_reward_loop=False \
     trainer.critic_warmup=0 \
     trainer.val_before_train=False \
