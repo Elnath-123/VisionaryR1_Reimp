@@ -1664,6 +1664,12 @@ class RayPPOTrainer:
                             # writing, so each position in the batch has its own independent dict.
                             batch.non_tensor_batch["extra_info"][_i] = {**batch.non_tensor_batch["extra_info"][_i]}
                             batch.non_tensor_batch["extra_info"][_i]["caption_response"] = ""
+                            # Inject problem_type from dataset column so reward functions can
+                            # branch on it (e.g. compute_accuracy_reward in two_rollout_reward.py).
+                            if "problem_type" in batch.non_tensor_batch:
+                                batch.non_tensor_batch["extra_info"][_i]["problem_type"] = (
+                                    batch.non_tensor_batch["problem_type"][_i]
+                                )
                         if _second_responses_text is not None:
                             for _j, _idx in enumerate(_valid_indices):
                                 batch.non_tensor_batch["extra_info"][_idx]["caption_response"] = (

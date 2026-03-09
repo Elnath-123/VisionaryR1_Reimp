@@ -16,19 +16,19 @@ this file rather than in the trainer.
 
 import re
 from datetime import datetime
-from math_verify import parse, verify
+from typing import Optional
 from rouge_score import rouge_scorer
 import Levenshtein
+from math_verify import parse as math_parse, verify as math_verify
+from mathruler.grader import grade_answer
+import torch
+def extract_tag_content(text: str, tag: str) -> str:
+    """Return the text inside the first occurrence of <tag>…</tag>, or ''."""
+    match = re.search(rf"<{tag}>(.*?)</{tag}>", text, re.DOTALL)
+    return match.group(1).strip() if match else ""
 
 def extract_answer(text):
     pattern = r'<answer>(.*?)</answer>'
-    match = re.search(pattern, text, re.DOTALL)
-    if match:
-        return match.group(1).strip()
-    return ""
-
-def extract_option(text):
-    pattern = r'<option>(.*?)</option>'
     match = re.search(pattern, text, re.DOTALL)
     if match:
         return match.group(1).strip()
@@ -54,30 +54,12 @@ def extract_numbers(answer):
     else:
         return None
 
-def anls(reference, hypothesis):
-    distance = Levenshtein.distance(reference, hypothesis)
-    max_length = max(len(reference), len(hypothesis))
-    similarity = 1 - (distance / max_length)
 
-    return similarity
-
-def compute_rouge_score(reference, hypothesis, use_stemmer=True):
-    scorer = rouge_scorer.RougeScorer(
-        ['rouge1', 'rouge2', 'rougeL'], use_stemmer=use_stemmer)
-    scores = scorer.score(reference, hypothesis)
-    average_fmeasure = (
-        scores['rouge1'].fmeasure + scores['rouge2'].fmeasure + scores['rougeL'].fmeasure) / 3
-    return average_fmeasure
 
 
 # ---------------------------------------------------------------------------
 # Low-level helpers
 # ---------------------------------------------------------------------------
-
-def extract_tag_content(text: str, tag: str) -> str:
-    """Return the text inside the first occurrence of <tag>…</tag>, or ''."""
-    match = re.search(rf"<{tag}>(.*?)</{tag}>", text, re.DOTALL)
-    return match.group(1).strip() if match else ""
 
 
 def compute_format_reward(response_str: str) -> float:
@@ -100,33 +82,88 @@ def compute_format_reward(response_str: str) -> float:
 #         return 0.0
 #     return 1.0 if grade_answer(answer, ground_truth) else 0.0
 
+def wer(reference: str, hypothesis: str) -> float:
+    ref_words, hyp_words = (reference or "").split(), (hypothesis or "").split()
+    m, n = len(ref_words), len(hyp_words)
+    d = [[0] * (n + 1) for _ in range(m + 1)]
+    for i in range(m + 1): d[i][0] = i
+    for j in range(n + 1): d[0][j] = j
+    for i in range(1, m + 1):
+        for j in range(1, n + 1):
+            d[i][j] = d[i - 1][j - 1] if ref_words[i - 1] == hyp_words[j - 1] else 1 + min(
+                d[i - 1][j], d[i][j - 1], d[i - 1][j - 1]
+            )
+    return d[m][n] / max(1, m)
 
-def compute_accuracy_reward(output_ans: str, gt_ans: str, **kwargs) -> float:
-    question_type = "numerical"
+def normalize_number(num_str: str) -> Optional[float]:
     try:
-        # gt_ans = extract_answer(solution)
-        if question_type == "OCR":
-            if is_number(gt_ans):
-                output_ans = extract_numbers(output_ans)
-                reward = 1.0 if output_ans == float(
-                    gt_ans) else 0.0
-            else:
-                reward = anls(gt_ans.lower(),
-                                output_ans.lower())
-                reward = max(0.0, min(1.0, reward))
-        elif question_type == "free-form":
-            score = compute_rouge_score(gt_ans, output_ans)
-            reward = max(0.0, min(1.0, score))
+        return float((num_str or "").replace(",", ""))
+    except Exception:
+        return None
+
+def mean_relative_accuracy(pred, target, start=0.5, end=0.95, interval=0.05) -> float:
+    pred_t = torch.tensor(pred, dtype=torch.float32)
+    tgt_t  = torch.tensor(target, dtype=torch.float32)
+    rel_error = torch.abs(pred_t - tgt_t) / (torch.abs(tgt_t) + 1e-8)
+    thresholds = torch.arange(start, end + interval/2, interval, dtype=torch.float32)
+    return (rel_error < (1 - thresholds)).float().mean().item()
+
+def compute_rouge_score(reference: str, hypothesis: str) -> float:
+    scorer = rouge_scorer.RougeScorer(['rouge1', 'rouge2', 'rougeL'], use_stemmer=True)
+    scores = scorer.score(reference or "", hypothesis or "")
+    return (scores['rouge1'].fmeasure + scores['rouge2'].fmeasure + scores['rougeL'].fmeasure) / 3.0
+
+def _math_equivalent(gt: str, pred: str) -> bool:
+    """
+    Use math_verify to perform symbolic equivalence checking; if it fails (exceptions, etc.),
+    fall back to grade_answer.
+    """
+    try:
+        return bool(math_verify(math_parse(gt), math_parse(pred)))
+    except Exception:
+        return grade_answer(pred, gt)
+
+
+
+def compute_accuracy_reward(ans: str, gt_ans: str, **kwargs) -> float:
+    problem_type = kwargs.get("problem_type")
+    try:
+        ptype = (problem_type or "").lower()
+        # dtype = (data_type or "").lower()
+        gt = gt_ans or ""
+
+        # ------ Pure QA type ------
+        if ptype == "multiple choice":
+            return 1.0 if grade_answer(ans.strip(), gt.strip()) else 0.0
+
+        if ptype == "numerical":
+            gt_num, pr_num = normalize_number(gt), normalize_number(ans)
+            return 1.0 if (gt_num is not None and pr_num is not None and round(gt_num, 2) == round(pr_num, 2)) else 0.0
+
+        if ptype == "regression":
+            gt_num, pr_num = normalize_number(gt), normalize_number(ans)
+            if gt_num is None or pr_num is None:
+                return 0.0
+            return mean_relative_accuracy(pr_num, gt_num)
+
+        if ptype == "ocr":
+            return max(0.0, min(1.0, 1.0 - wer(gt, ans)))
+
+        if ptype == "open-ended":
+            return max(0.0, min(1.0, compute_rouge_score(gt, ans)))
+
+        if ptype == "math":
+            return 1.0 if _math_equivalent(gt, ans) else 0.0
         else:
-            if is_number(gt_ans):
-                output_ans = extract_numbers(output_ans)
-                reward = 1.0 if output_ans == float(
-                    gt_ans) else 0.0
+            if is_number(gt):
+                ans = extract_numbers(ans)
+                reward = 1.0 if ans == float(
+                    gt) else 0.0
             else:
-                reward = 1.0 if output_ans.lower() == gt_ans.lower() else 0.0
+                reward = 1.0 if ans.lower() == gt.lower() else 0.0
     except Exception as e:
         print(
-            f"Error in reward_fn for question_type '{question_type}': {e}")
+            f"Error in reward_fn for problem_type '{problem_type}': {e}")
         reward = 0.0
 
     return reward
@@ -178,11 +215,12 @@ def compute_score(
 
     extracted_solution = extract_answer(solution_str)
     extracted_gt = ground_truth
-    acc = compute_accuracy_reward(extracted_solution, extracted_gt)
+    problem_type = (extra_info or {}).get("problem_type")
+    acc = compute_accuracy_reward(extracted_solution, extracted_gt, problem_type=problem_type, **kwargs)
     fmt = compute_format_reward(solution_str)
 
     caption_response = (extra_info or {}).get("caption_response", "")
-    cap = compute_accuracy_reward(caption_response, extracted_gt) if caption_response else 0.0
+    cap = compute_accuracy_reward(caption_response, extracted_gt, problem_type=problem_type, **kwargs) if caption_response else 0.0
 
     score = accuracy_weight * acc + format_weight * fmt + caption_weight * cap
 

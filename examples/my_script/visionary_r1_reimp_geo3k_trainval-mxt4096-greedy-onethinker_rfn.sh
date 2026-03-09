@@ -33,7 +33,7 @@ python3 -m verl.trainer.main_ppo \
     data.val_files=${val_files} \
     data.train_batch_size=${TRAIN_BS} \
     data.max_prompt_length=16384 \
-    data.max_response_length=2048 \
+    data.max_response_length=4096 \
     data.filter_overlong_prompts=True \
     data.truncation='error' \
     data.image_key=images \
@@ -76,6 +76,6 @@ python3 -m verl.trainer.main_ppo \
     trainer.experiment_name=${experiment_name} \
     trainer.n_gpus_per_node=${N_GPUS} \
     trainer.nnodes=${NNODES} \
-    trainer.save_freq=10 \
+    trainer.save_freq=20 \
     trainer.test_freq=10 \
-    trainer.total_epochs=20 $@
+    trainer.total_epochs=200 $@
