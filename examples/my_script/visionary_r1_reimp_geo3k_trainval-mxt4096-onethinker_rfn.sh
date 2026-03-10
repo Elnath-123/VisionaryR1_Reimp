@@ -27,13 +27,16 @@ NNODES=1
 N_GPUS=8
 ROLLOUT_N=8
 
+MAX_PROMPT_LENGTH=16384
+MAX_RESPONSE_LENGTH=4096
+
 python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=grpo \
     data.train_files=${train_files} \
     data.val_files=${val_files} \
     data.train_batch_size=${TRAIN_BS} \
-    data.max_prompt_length=16384 \
-    data.max_response_length=4096 \
+    data.max_prompt_length=${MAX_PROMPT_LENGTH} \
+    data.max_response_length=${MAX_RESPONSE_LENGTH} \
     data.filter_overlong_prompts=True \
     data.truncation='error' \
     data.image_key=images \
@@ -56,7 +59,7 @@ python3 -m verl.trainer.main_ppo \
     +actor_rollout_ref.rollout.engine_kwargs.vllm.disable_mm_preprocessor_cache=True \
     actor_rollout_ref.rollout.gpu_memory_utilization=0.6 \
     actor_rollout_ref.rollout.enable_chunked_prefill=False \
-    actor_rollout_ref.rollout.enforce_eager=True \
+    actor_rollout_ref.rollout.enforce_eager=False \
     actor_rollout_ref.rollout.free_cache_engine=True \
     actor_rollout_ref.rollout.n=${ROLLOUT_N} \
     actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=1 \

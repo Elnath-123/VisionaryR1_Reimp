@@ -95,9 +95,31 @@ def wer(reference: str, hypothesis: str) -> float:
             )
     return d[m][n] / max(1, m)
 
+
 def normalize_number(num_str: str) -> Optional[float]:
+    """
+    Normalize a numeric string into a float.
+
+    Supported formats:
+    - Plain numbers: "3.5", "10"
+    - Numbers with thousands separators: "3,567"
+    - Fractions: "1/3"
+    - Percentages: "3.5%" (converted to 0.035)
+
+    Args:
+        num_str: Input numeric string.
+
+    Returns:
+        A float if parsing succeeds, otherwise None.
+    """
     try:
-        return float((num_str or "").replace(",", ""))
+        s = (num_str or "").replace(",", "").strip()
+        if s.endswith("%"):
+            return float(s[:-1]) / 100
+        if "/" in s:
+            a, b = s.split("/", 1)
+            return float(a) / float(b)
+        return float(s)
     except Exception:
         return None
 
