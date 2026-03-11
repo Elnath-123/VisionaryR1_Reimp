@@ -52,6 +52,7 @@ from verl.trainer.ppo.metric_utils import (
 )
 from verl.trainer.ppo.reward import compute_reward, compute_reward_async
 from verl.trainer.ppo.utils import Role, WorkerType, need_critic, need_reference_policy, need_reward_model
+from verl.trainer.ppo.type_prompt_template import TYPE_TEMPLATE_FIRST_ROLLOUT, TYPE_TEMPLATE_SECOND_ROLLOUT
 from verl.utils import tensordict_utils as tu
 from verl.utils.checkpoint.checkpoint_manager import find_latest_ckpt_path, should_save_ckpt_esi
 from verl.utils.config import omega_conf_to_dataclass
@@ -66,6 +67,7 @@ from verl.utils.tracking import ValidationGenerationsLogger
 from verl.workers.config import FSDPEngineConfig
 from verl.workers.utils.padding import left_right_2_no_padding, no_padding_2_padding
 
+
 # ============================================================
 # Two-Rollout System Prompts and Helper Functions
 # ============================================================
@@ -79,19 +81,18 @@ FIRST_ROLLOUT_SYSTEM_PROMPT = (
     "question based on the information. Finally, provide a single word or phrase answer to the question. "
     "The description, reasoning process and answer are enclosed within <info> </info>, <think> </think> "
     "and <answer> </answer> tags, respectively, i.e., <info> image description here </info> "
-    "<think> reasoning process here </think> <answer> answer here </answer>."
+    "<think> reasoning process here </think> <answer> answer here </answer>.\n"
 )
 
-SECOND_ROLLOUT_SYSTEM_PROMPT = (
-    "You are an analytical assistant designed to evaluate texts and answer\n"
-    "questions based on strict criteria. Follow these steps:\n"
-    "Analyze the Text: Check if the provided text contains answers, solutions, explanations, "
-    "problem-solving, or interpretations (e.g., reasoning steps, conclusions, causal statements "
-    'like "because" or "therefore"). If any such elements exist, classify the text as non-descriptive.\n'
-    "Determine Response: If the text is purely descriptive (e.g., objectively describing images, "
-    "diagrams, or scenes without explanations/answers), answer the user's question using only the "
-    "description in a single word or phrase. If the text is non-descriptive, respond with "
-    '"Hacking Sample".'
+SECOND_ROLLOUT_SYSTEM_PROMPT =  (
+    "You are an analytical assistant designed to evaluate texts and answer questions based on strict criteria. "
+    "Follow these steps:\n"
+    "Analyze the Text: Check if the provided text contains answers, solutions, explanations, problem-solving, or "
+    "interpretations (e.g., reasoning steps, conclusions, causal statements like 'because' or 'therefore'). "
+    "If any such elements exist, classify the text as non-descriptive. \n"
+    "Determine Response: If the text is purely descriptive (e.g., objectively describing images, diagrams, or scenes "
+    "without explanations/answers), answer the user's question using only the description in a single word or phrase. "
+    "If the text is non-descriptive, respond with 'Hacking Sample'.\n"
 )
 
 
@@ -1369,42 +1370,55 @@ class RayPPOTrainer:
     def _inject_first_rollout_system_prompt(self, gen_batch: "DataProto") -> None:
         """Replace the system prompt in gen_batch with FIRST_ROLLOUT_SYSTEM_PROMPT (in-place).
 
-        Also replaces the user message text with the clean question from extra_info,
-        while preserving embedded image/video objects in the content list so that
-        the first rollout receives real visual tokens rather than bare <image> text.
+        The user message content (already processed by _build_messages with image/video
+        objects in place) is kept unchanged. First rollout is always multimodal (image+text).
+
+        Before:
+            [
+                {"role": "system", "content": "original system prompt..."},
+                {"role": "user", "content": [
+                    {"type": "image", "image": <PIL.Image>},
+                    {"type": "text", "text": "What is in this picture?"}
+                ]}
+            ]
+
+        After:
+            [
+                {"role": "system", "content": FIRST_ROLLOUT_SYSTEM_PROMPT},
+                {"role": "user", "content": [
+                    {"type": "image", "image": <PIL.Image>},       # unchanged
+                    {"type": "text", "text": "What is in this picture?" + tail}  # tail from TYPE_TEMPLATE_FIRST_ROLLOUT
+                ]}
+            ]
         """
         raw_prompts = gen_batch.non_tensor_batch["raw_prompt"]
-        extra_infos = gen_batch.non_tensor_batch.get("extra_info", None)
+        
         for i in range(len(raw_prompts)):
             messages = list(raw_prompts[i])
-            # Retrieve the clean question text from extra_info.
-            if extra_infos is not None:
-                question_raw = extra_infos[i].get("question", "")
-            else:
-                question_raw = messages[-1]["content"] if messages else ""
-
-            # Find the original user message to extract any embedded image/video objects.
-            orig_user_content = None
+            # Find the original user message (content is already a properly structured list)
+            user_content = None
             for msg in messages:
                 if msg.get("role") == "user":
-                    orig_user_content = msg.get("content")
+                    user_content = msg["content"]
                     break
 
-            if isinstance(orig_user_content, list):
-                # Multimodal: keep image/video items from the original content list and
-                # append the clean question text (strip <image>/<video> string placeholders
-                # since the actual objects are already present in media_items).
-                media_items = [item for item in orig_user_content if item.get("type") in ("image", "video")]
-                question_text = re.sub(r"<image>|<video>", "", question_raw).strip()
-                new_user_content = media_items + [{"type": "text", "text": question_text}]
-            else:
-                # Text-only fallback: use the question string as-is.
-                new_user_content = question_raw
-
+            # Append problem-type-specific instruction tail if available
+            # 在最后一个text后面添加tail
+            problem_types = gen_batch.non_tensor_batch.get("extra_info")[i].get("problem_type", None)
+            if problem_types is not None:
+                tail = TYPE_TEMPLATE_FIRST_ROLLOUT.get(problem_types, "")
+                if tail:
+                    user_content = [item.copy() for item in user_content]
+                    for item in reversed(user_content):
+                        if item.get("type") == "text":
+                            item["text"] = "Question:\n" + item["text"] + "\n" + tail
+                            break
+            
             raw_prompts[i] = [
                 {"role": "system", "content": FIRST_ROLLOUT_SYSTEM_PROMPT},
-                {"role": "user", "content": new_user_content},
+                {"role": "user", "content": user_content},
             ]
+
         gen_batch.non_tensor_batch["raw_prompt"] = raw_prompts
 
     def _build_second_rollout_batch(
@@ -1435,10 +1449,11 @@ class RayPPOTrainer:
             # Strip <image> token for pure-text question
             question_raw = extra_info.get("question", "")
             question = re.sub(r"<image>", "", question_raw).strip()
-
+            problem_type = extra_info["problem_type"]
+            tail = TYPE_TEMPLATE_SECOND_ROLLOUT.get(problem_type, "")
             raw_prompts.append([
                 {"role": "system", "content": SECOND_ROLLOUT_SYSTEM_PROMPT},
-                {"role": "user", "content": f"Input Format:\nText:{cap}\nQuestion:{question}"},
+                {"role": "user", "content": f"Input Format:\nText:{cap}\nQuestion:{question}\n{tail}"},
             ])
             data_sources.append(batch[idx].non_tensor_batch["data_source"])
             reward_models.append(batch[idx].non_tensor_batch["reward_model"])
@@ -1560,7 +1575,7 @@ class RayPPOTrainer:
 
                         timing_raw.update(gen_batch_output.meta_info["timing"])
                         gen_batch_output.meta_info.pop("timing", None)
-        
+
                     if self.config.algorithm.adv_estimator == AdvantageEstimator.REMAX:
                         if self.reward_fn is None:
                             raise ValueError("A reward_fn is required for REMAX advantage estimation.")
@@ -1624,6 +1639,7 @@ class RayPPOTrainer:
                             _second_gen_batch = self._build_second_rollout_batch(
                                 batch, _captions, _valid_indices
                             )
+
                             _second_gen_batch.meta_info = {
                                 "eos_token_id": self.tokenizer.eos_token_id,
                                 "pad_token_id": self.tokenizer.pad_token_id,
@@ -1670,11 +1686,13 @@ class RayPPOTrainer:
                                 batch.non_tensor_batch["extra_info"][_i]["problem_type"] = (
                                     batch.non_tensor_batch["problem_type"][_i]
                                 )
+
                         if _second_responses_text is not None:
                             for _j, _idx in enumerate(_valid_indices):
                                 batch.non_tensor_batch["extra_info"][_idx]["caption_response"] = (
                                     _second_responses_text[_j]
                                 )
+
                     # ---- End second rollout ----
 
                     # Balance the number of valid tokens across DP ranks.

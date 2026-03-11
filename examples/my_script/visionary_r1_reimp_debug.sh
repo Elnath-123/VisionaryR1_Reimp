@@ -1,6 +1,8 @@
 set -x
 # Some models are optimized by vllm ascend. While in some case, e.g. rlhf training, 
 # the optimized model may not be suitable. In this case, set this value to 0 to disable the optimized model.
+unset_proxy
+export https_proxy=http://agent.baidu.com:8891
 
 project_name="Verl"
 experiment_name="VisionaryR1-reimp-debug"
@@ -9,8 +11,8 @@ caption_rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/capti
 validation_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/validation_examples
 default_local_dir=${RQHOME}/logs/${project_name}/${experiment_name}/checkpoints
 
-train_files=${RQHOME}/datasets/geo3k/data_processed_wo_instruction_prompt/train.parquet
-val_files=${RQHOME}/datasets/geo3k/data_processed_wo_instruction_prompt/test.parquet
+train_files=${RQHOME}/datasets/visionary-r1/A-OKVQA/data_processed_wo_instruction_prompt/train.parquet
+# val_files=${RQHOME}/datasets/geo3k/data_processed_wo_instruction_prompt/test.parquet
 actor_rollout_ref_model_path=${RQHOME}/models/Qwen2.5-VL-3B-Instruct
 custom_reward_fn_path=${RQHOME}/repos/verl/verl/utils/reward_score/two_rollout_reward.py
 
@@ -26,7 +28,7 @@ ROLLOUT_N=4
 python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=grpo \
     data.train_files=${train_files} \
-    data.val_files=${val_files} \
+    data.val_files=${train_files} \
     data.train_batch_size=${TRAIN_BS} \
     data.max_prompt_length=16384 \
     data.max_response_length=2048 \
@@ -52,17 +54,18 @@ python3 -m verl.trainer.main_ppo \
     +actor_rollout_ref.rollout.engine_kwargs.vllm.disable_mm_preprocessor_cache=True \
     actor_rollout_ref.rollout.gpu_memory_utilization=0.6 \
     actor_rollout_ref.rollout.enable_chunked_prefill=False \
-    actor_rollout_ref.rollout.enforce_eager=True \
+    actor_rollout_ref.rollout.enforce_eager=False \
     actor_rollout_ref.rollout.free_cache_engine=True \
     actor_rollout_ref.rollout.n=${ROLLOUT_N} \
     actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=1 \
     actor_rollout_ref.ref.fsdp_config.param_offload=True \
     algorithm.use_kl_in_reward=False \
     custom_reward_function.path=${custom_reward_fn_path} \
+    custom_reward_function.name=compute_score \
     reward_model.use_reward_loop=False \
     trainer.critic_warmup=0 \
     trainer.val_before_train=False \
-    trainer.logger="['console','wandb']" \
+    trainer.logger="['console']" \
     trainer.rollout_data_dir=${rollout_data_dir} \
     +trainer.caption_rollout_data_dir=${caption_rollout_data_dir} \
     trainer.validation_data_dir=${validation_data_dir} \
@@ -71,6 +74,6 @@ python3 -m verl.trainer.main_ppo \
     trainer.experiment_name=${experiment_name} \
     trainer.n_gpus_per_node=${N_GPUS} \
     trainer.nnodes=${NNODES} \
-    trainer.save_freq=10 \
-    trainer.test_freq=10 \
+    trainer.save_freq=20 \
+    trainer.test_freq=-1 \
     trainer.total_epochs=20 $@
