@@ -531,55 +531,45 @@ class RayPPOTrainer:
             )
 
     def _log_caption_rollout_data(
-        self, batch: DataProto, reward_extra_infos_dict: dict, timing_raw: dict, caption_rollout_data_dir: str
+        self,
+        batch: DataProto,
+        reward_extra_infos_dict: dict,
+        timing_raw: dict,
+        caption_rollout_data_dir: str,
+        sg_out,
+        valid_indices: list,
+        total_batch_size: int,
     ):
-        """Log second (caption) rollout data to disk in the same format as _log_rollout_data.
+        """Log second (caption) rollout data to disk by decoding sg_out's input_ids directly.
 
         Args:
-            batch (DataProto): The batch after balance_batch and reward computation.
+            batch (DataProto): The batch after balance_batch and reward computation (used for gts).
             reward_extra_infos_dict (dict): Must contain 'caption_reward' key.
             timing_raw (dict): Timing information for profiling.
             caption_rollout_data_dir (str): Directory path to save the caption rollout data.
+            sg_out: The DataProto returned by the second rollout (None if no valid samples).
+            valid_indices (list): Indices into the original batch that had valid captions.
+            total_batch_size (int): Size of the original batch (before balance_batch).
         """
         with marked_timer("dump_caption_rollout_generations", timing_raw, color="green"):
-            n = len(batch)
-            # Reconstruct the full second-rollout prompt for each sample so the log
-            # faithfully shows system prompt + question + caption (all three parts).
-            # We re-decode here (not reuse the pre-balance_batch _captions variable)
-            # so the order stays consistent after balance_batch reordering.
-            inputs = []
-            for i in range(n):
-                resp_ids = batch.batch["responses"][i]
-                resp_text = self.tokenizer.decode(resp_ids, skip_special_tokens=True)
-                cap = _extract_tag_content(resp_text, "info")
-                if not cap.strip():
-                    # No valid <info> block — second rollout was not executed for this sample.
-                    inputs.append("")
-                    continue
-                extra_info = batch.non_tensor_batch["extra_info"][i]
-                question = re.sub(r"<image>", "", extra_info.get("question", "")).strip()
-                messages = [
-                    {"role": "system", "content": SECOND_ROLLOUT_SYSTEM_PROMPT},
-                    {"role": "user", "content": f"Input Format:\nText:{cap}\nQuestion:{question}"},
-                ]
-                prompt_str = self.tokenizer.apply_chat_template(
-                    messages, tokenize=False, add_generation_prompt=True
-                )
-                inputs.append(prompt_str)
+            n = total_batch_size
 
-            # caption_response was stored into extra_info before balance_batch,
-            # so it is already correctly reordered alongside the rest of batch.
-            outputs = [
-                batch.non_tensor_batch["extra_info"][i].get("caption_response", "")
-                for i in range(n)
-            ]
+            # Initialise all entries as empty / zero; fill valid ones from sg_out.
+            inputs = [""] * n
+            outputs = [""] * n
+            caption_rewards = list(reward_extra_infos_dict.get("caption_reward", [0.0] * n))
+
+            if sg_out is not None:
+                sg_inputs = self.tokenizer.batch_decode(sg_out.batch["prompts"], skip_special_tokens=True)
+                sg_outputs = self.tokenizer.batch_decode(sg_out.batch["responses"], skip_special_tokens=True)
+                for j, idx in enumerate(valid_indices):
+                    inputs[idx] = sg_inputs[j]
+                    outputs[idx] = sg_outputs[j]
 
             sample_gts = [
                 item.non_tensor_batch.get("reward_model", {}).get("ground_truth", None)
                 for item in batch
             ]
-
-            caption_rewards = list(reward_extra_infos_dict.get("caption_reward", [0.0] * n))
 
             self._dump_generations(
                 inputs=inputs,
@@ -1635,6 +1625,7 @@ class RayPPOTrainer:
                         _valid_indices = [_i for _i, _c in enumerate(_captions) if _c.strip()]
 
                         _second_responses_text = None
+                        _sg_out = None
                         if _valid_indices:
                             _second_gen_batch = self._build_second_rollout_batch(
                                 batch, _captions, _valid_indices
@@ -1852,7 +1843,15 @@ class RayPPOTrainer:
                     # Log second (caption) rollout generations if enabled
                     caption_rollout_data_dir = self.config.trainer.get("caption_rollout_data_dir", None)
                     if caption_rollout_data_dir:
-                        self._log_caption_rollout_data(batch, reward_extra_infos_dict, timing_raw, caption_rollout_data_dir)
+                        self._log_caption_rollout_data(
+                            batch,
+                            reward_extra_infos_dict,
+                            timing_raw,
+                            caption_rollout_data_dir,
+                            sg_out=_sg_out,
+                            valid_indices=_valid_indices,
+                            total_batch_size=_batch_size,
+                        )
 
                 # validate
                 if (

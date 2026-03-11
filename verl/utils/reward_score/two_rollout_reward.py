@@ -146,7 +146,6 @@ def _math_equivalent(gt: str, pred: str) -> bool:
         return grade_answer(pred, gt)
 
 
-
 def compute_accuracy_reward(ans: str, gt_ans: str, **kwargs) -> float:
     # logic for compute caption-based accuracy reward
     if ans == "Hacking Sample" or ans == "Non-discriptive":
