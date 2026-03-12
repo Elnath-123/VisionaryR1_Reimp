@@ -3,23 +3,47 @@ set -x
 # the optimized model may not be suitable. In this case, set this value to 0 to disable the optimized model.
 unset_proxy
 export https_proxy=http://agent.baidu.com:8891
+export MASTER_PORT=12121
+export WANDB_API_KEY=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
 
 project_name="Verl"
 experiment_name=$(basename "$0" .sh)
-echo "experiment_name: $experiment_name"
+
+dataset_base_dir=/root/paddlejob/workspace/env_run/output/rqli/datasets/visionary-r1
+dataset_paths=(
+    "A-OKVQA/data_processed_wo_instruction_prompt/train.parquet"
+    "AI2D/data_processed/train.parquet"
+    "ChartQA/data_processed/data_processed_filtered_num/train.parquet"
+    "ChartQA/data_processed/data_processed_filtered_open_text/train.parquet"
+    "clevr-math/data_processed/train.parquet"
+    "DocVQA/data_processed/train*.parquet"
+    "GeoQA_plus/data_processed/train.parquet"
+    "IconQA/data_processed/data_processed_filtered_mc/train.parquet"
+    "IconQA/data_processed/data_processed_filtered_num/train.parquet"
+    "IconQA/data_processed/data_processed_filtered_open_text/train.parquet"
+    "Robut_sqa/data_processed/data_processed_filtered_num/train.parquet"
+    "Robut_sqa/data_processed/data_processed_filtered_open_text/train.parquet"
+    "ScienceQA/data_processed/train.parquet"
+    "TabMWP/data_processed/data_processed_filtered_num/train.parquet"
+    "TabMWP/data_processed/data_processed_filtered_open_text/train.parquet"
+    "TextVQA/data_processed/data_processed_filtered_num/train.parquet"
+    "TextVQA/data_processed/data_processed_filtered_open_text/train.parquet"
+)
+
+train_files="["
+for p in "${dataset_paths[@]}"; do
+    train_files+="'${dataset_base_dir}/${p}',"
+done
+train_files="${train_files%,}]"
+
 
 rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/rollout_examples
 caption_rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/caption_rollout_examples
 validation_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/validation_examples
 default_local_dir=${RQHOME}/logs/${project_name}/${experiment_name}/checkpoints
-
-train_files=${RQHOME}/datasets/geo3k/data_processed_wo_instruction_prompt/train.parquet
-val_files=${RQHOME}/datasets/geo3k/data_processed_wo_instruction_prompt/test.parquet
 actor_rollout_ref_model_path=${RQHOME}/models/Qwen2.5-VL-3B-Instruct
 custom_reward_fn_path=${RQHOME}/repos/verl/verl/utils/reward_score/two_rollout_reward.py
 
-export MASTER_PORT=12121
-export WANDB_API_KEY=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
 TRAIN_BS=128
 MINI_TRAIN_BS=32
 TP_SIZE=2
@@ -29,6 +53,8 @@ ROLLOUT_N=8
 
 MAX_PROMPT_LENGTH=16384
 MAX_RESPONSE_LENGTH=4096
+# 这个val files没有用，只是占个位，在训练中不会执行任何test
+val_files=${RQHOME}/datasets/geo3k/data_processed_wo_instruction_prompt/test.parquet
 
 python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=grpo \
@@ -38,6 +64,7 @@ python3 -m verl.trainer.main_ppo \
     data.max_prompt_length=${MAX_PROMPT_LENGTH} \
     data.max_response_length=${MAX_RESPONSE_LENGTH} \
     data.filter_overlong_prompts=True \
+    data.filter_overlong_prompts_workers=48 \
     data.truncation='error' \
     data.image_key=images \
     actor_rollout_ref.model.path=${actor_rollout_ref_model_path}\

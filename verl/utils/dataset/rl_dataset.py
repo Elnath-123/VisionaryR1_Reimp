@@ -161,7 +161,18 @@ class RLHFDataset(Dataset):
             else:
                 raise ValueError(f"Unsupported file format: {parquet_file}")
             dataframes.append(dataframe)
+            print(f"  loaded {parquet_file}: {len(dataframe)} samples")
+
+        # Keep only columns common to all datasets to avoid type conflicts during concatenation
+        if len(dataframes) > 1:
+            common_columns = set(dataframes[0].column_names)
+            for df in dataframes[1:]:
+                common_columns &= set(df.column_names)
+            dataframes = [df.select_columns(sorted(common_columns)) for df in dataframes]
+
         self.dataframe: datasets.Dataset = datasets.concatenate_datasets(dataframes)
+        # Shuffle before filtering to distribute expensive samples evenly across shards
+        self.dataframe = self.dataframe.shuffle(seed=42)
 
         total = len(self.dataframe)
         print(f"dataset len: {len(self.dataframe)}")
