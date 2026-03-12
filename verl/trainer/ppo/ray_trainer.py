@@ -520,6 +520,12 @@ class RayPPOTrainer:
                     "request_id",
                     batch.non_tensor_batch["request_id"].tolist(),
                 )
+            if "data_source" in batch.non_tensor_batch:
+                reward_extra_infos_to_dump["data_source"] = batch.non_tensor_batch["data_source"].tolist()
+            if "extra_info" in batch.non_tensor_batch:
+                reward_extra_infos_to_dump["problem_type"] = [
+                    batch.non_tensor_batch["extra_info"][i].get("problem_type", "") for i in range(len(batch))
+                ]
 
             self._dump_generations(
                 inputs=inputs,
@@ -571,12 +577,20 @@ class RayPPOTrainer:
                 for item in batch
             ]
 
+            extra_infos_to_dump = {"caption_reward": caption_rewards}
+            if "data_source" in batch.non_tensor_batch:
+                extra_infos_to_dump["data_source"] = batch.non_tensor_batch["data_source"].tolist()
+            if "extra_info" in batch.non_tensor_batch:
+                extra_infos_to_dump["problem_type"] = [
+                    batch.non_tensor_batch["extra_info"][i].get("problem_type", "") for i in range(len(batch))
+                ]
+
             self._dump_generations(
                 inputs=inputs,
                 outputs=outputs,
                 gts=sample_gts,
                 scores=caption_rewards,
-                reward_extra_infos_dict={"caption_reward": caption_rewards},
+                reward_extra_infos_dict=extra_infos_to_dump,
                 dump_path=caption_rollout_data_dir,
             )
 
