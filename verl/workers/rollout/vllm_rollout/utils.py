@@ -32,3 +32,4 @@ def get_vllm_max_lora_rank(lora_rank: int):
             return rank
 
     raise ValueError(f"lora_rank must be less than or equal to {vllm_max_lora_ranks[-1]}, but got {lora_rank}")
+
