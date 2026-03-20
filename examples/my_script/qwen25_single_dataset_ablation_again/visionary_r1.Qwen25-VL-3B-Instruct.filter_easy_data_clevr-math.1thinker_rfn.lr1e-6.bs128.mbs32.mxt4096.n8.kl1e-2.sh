@@ -13,7 +13,7 @@ experiment_name=$(basename "$0" .sh)
 
 # train_files=${dataset_base_dir}/visionary_r1_filtered_easy_samples_qwen3vl4binstruct.parquet
 
-dataset_base_dir=/root/paddlejob/workspace/env_run/output/rqli/datasets/visionary-r1_filtered_easy_data
+dataset_base_dir=/root/paddlejob/workspace/env_run/output/rqli/datasets/filtered_easy_data_visionary_r1_with_unique_id
 dataset_paths=(
     "clevr-math_data_processed_train_filtered.parquet"
 )
