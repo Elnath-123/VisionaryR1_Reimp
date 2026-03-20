@@ -526,6 +526,9 @@ class RayPPOTrainer:
                 reward_extra_infos_to_dump["problem_type"] = [
                     batch.non_tensor_batch["extra_info"][i].get("problem_type", "") for i in range(len(batch))
                 ]
+                reward_extra_infos_to_dump["data_unique_id"] = [
+                    batch.non_tensor_batch["extra_info"][i].get("data_unique_id", None) for i in range(len(batch))
+                ]
 
             self._dump_generations(
                 inputs=inputs,
@@ -542,35 +545,26 @@ class RayPPOTrainer:
         reward_extra_infos_dict: dict,
         timing_raw: dict,
         caption_rollout_data_dir: str,
-        sg_out,
-        valid_indices: list,
-        total_batch_size: int,
     ):
-        """Log second (caption) rollout data to disk by decoding sg_out's input_ids directly.
+        """Log second (caption) rollout data to disk.
 
         Args:
-            batch (DataProto): The batch after balance_batch and reward computation (used for gts).
+            batch (DataProto): The batch after balance_batch and reward computation.
+                Must contain 'caption_input_for_log' and 'caption_output_for_log' in
+                non_tensor_batch, written before balance_batch so they are correctly
+                aligned with gts and caption_reward after reordering.
             reward_extra_infos_dict (dict): Must contain 'caption_reward' key.
             timing_raw (dict): Timing information for profiling.
             caption_rollout_data_dir (str): Directory path to save the caption rollout data.
-            sg_out: The DataProto returned by the second rollout (None if no valid samples).
-            valid_indices (list): Indices into the original batch that had valid captions.
-            total_batch_size (int): Size of the original batch (before balance_batch).
         """
         with marked_timer("dump_caption_rollout_generations", timing_raw, color="green"):
-            n = total_batch_size
-
-            # Initialise all entries as empty / zero; fill valid ones from sg_out.
-            inputs = [""] * n
-            outputs = [""] * n
+            n = len(batch)
             caption_rewards = list(reward_extra_infos_dict.get("caption_reward", [0.0] * n))
 
-            if sg_out is not None:
-                sg_inputs = self.tokenizer.batch_decode(sg_out.batch["prompts"], skip_special_tokens=True)
-                sg_outputs = self.tokenizer.batch_decode(sg_out.batch["responses"], skip_special_tokens=True)
-                for j, idx in enumerate(valid_indices):
-                    inputs[idx] = sg_inputs[j]
-                    outputs[idx] = sg_outputs[j]
+            # Read caption inputs/outputs from batch — they were stored before balance_batch
+            # so they are in the same post-balance order as gts and caption_reward.
+            inputs = batch.non_tensor_batch.get("caption_input_for_log", np.array([""] * n, dtype=object)).tolist()
+            outputs = batch.non_tensor_batch.get("caption_output_for_log", np.array([""] * n, dtype=object)).tolist()
 
             sample_gts = [
                 item.non_tensor_batch.get("reward_model", {}).get("ground_truth", None)
@@ -583,6 +577,9 @@ class RayPPOTrainer:
             if "extra_info" in batch.non_tensor_batch:
                 extra_infos_to_dump["problem_type"] = [
                     batch.non_tensor_batch["extra_info"][i].get("problem_type", "") for i in range(len(batch))
+                ]
+                extra_infos_to_dump["data_unique_id"] = [
+                    batch.non_tensor_batch["extra_info"][i].get("data_unique_id", None) for i in range(len(batch))
                 ]
 
             self._dump_generations(
@@ -1698,6 +1695,23 @@ class RayPPOTrainer:
                                     _second_responses_text[_j]
                                 )
 
+                        # Store caption input/output text into non_tensor_batch so they survive
+                        # balance_batch reordering and stay aligned with gts/caption_reward in logs.
+                        _caption_inputs_for_log = np.array([""] * _batch_size, dtype=object)
+                        _caption_outputs_for_log = np.array([""] * _batch_size, dtype=object)
+                        if _sg_out is not None:
+                            _sg_inputs_decoded = self.tokenizer.batch_decode(
+                                _sg_out.batch["prompts"], skip_special_tokens=True
+                            )
+                            _sg_outputs_decoded = self.tokenizer.batch_decode(
+                                _sg_out.batch["responses"], skip_special_tokens=True
+                            )
+                            for _j, _idx in enumerate(_valid_indices):
+                                _caption_inputs_for_log[_idx] = _sg_inputs_decoded[_j]
+                                _caption_outputs_for_log[_idx] = _sg_outputs_decoded[_j]
+                        batch.non_tensor_batch["caption_input_for_log"] = _caption_inputs_for_log
+                        batch.non_tensor_batch["caption_output_for_log"] = _caption_outputs_for_log
+
                     # ---- End second rollout ----
 
                     # Balance the number of valid tokens across DP ranks.
@@ -1862,9 +1876,6 @@ class RayPPOTrainer:
                             reward_extra_infos_dict,
                             timing_raw,
                             caption_rollout_data_dir,
-                            sg_out=_sg_out,
-                            valid_indices=_valid_indices,
-                            total_batch_size=_batch_size,
                         )
 
                 # validate
