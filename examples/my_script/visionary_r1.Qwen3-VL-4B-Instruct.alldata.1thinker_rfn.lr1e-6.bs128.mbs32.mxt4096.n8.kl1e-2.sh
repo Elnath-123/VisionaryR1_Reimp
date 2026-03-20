@@ -41,8 +41,8 @@ rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/rollout_examp
 caption_rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/caption_rollout_examples
 validation_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/validation_examples
 default_local_dir=${RQHOME}/logs/${project_name}/${experiment_name}/checkpoints
-# actor_rollout_ref_model_path=${RQHOME}/models/Qwen3-VL/Qwen3-VL-4B-Instruct
-actor_rollout_ref_model_path=${RQHOME}/models/Qwen2.5-VL/Qwen2.5-VL-3B-Instruct
+actor_rollout_ref_model_path=${RQHOME}/models/Qwen3-VL/Qwen3-VL-4B-Instruct
+
 custom_reward_fn_path=${RQHOME}/repos/verl/verl/utils/reward_score/two_rollout_reward.py
 
 TRAIN_BS=128
@@ -55,13 +55,12 @@ ROLLOUT_N=8
 MAX_PROMPT_LENGTH=18000
 MAX_RESPONSE_LENGTH=4096
 #for vllm inference
-MAX_NUM_SEQS=2
+MAX_NUM_SEQS=16
 MAX_NUM_BATCHED_TOKENS=57600
 
 # 这个val files没有用，只是占个位，在训练中不会执行任何test
 val_files=${RQHOME}/datasets/geo3k/data_processed_wo_instruction_prompt/test.parquet
-# actor_rollout_ref.rollout.max_num_seqs=${MAX_NUM_SEQS} \
-# actor_rollout_ref.rollout.max_num_batched_tokens=${MAX_NUM_BATCHED_TOKENS} \
+
 python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=grpo \
     data.train_files=${train_files} \
@@ -90,11 +89,13 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.tensor_model_parallel_size=${TP_SIZE} \
     actor_rollout_ref.rollout.name=vllm \
     +actor_rollout_ref.rollout.engine_kwargs.vllm.disable_mm_preprocessor_cache=True \
-    actor_rollout_ref.rollout.gpu_memory_utilization=0.6 \
+    actor_rollout_ref.rollout.gpu_memory_utilization=0.8 \
     actor_rollout_ref.rollout.enable_chunked_prefill=False \
     actor_rollout_ref.rollout.enforce_eager=False \
     actor_rollout_ref.rollout.free_cache_engine=True \
     actor_rollout_ref.rollout.n=${ROLLOUT_N} \
+    actor_rollout_ref.rollout.max_num_seqs=${MAX_NUM_SEQS} \
+    actor_rollout_ref.rollout.max_num_batched_tokens=${MAX_NUM_BATCHED_TOKENS} \
     actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=1 \
     actor_rollout_ref.ref.fsdp_config.param_offload=True \
     algorithm.use_kl_in_reward=False \

@@ -256,3 +256,7 @@ def compute_score(
         "format_reward": fmt,
         "caption_reward": cap,
     }
+
+if __name__ == "__main__":
+    
+    compute_accuracy_reward("surplus", "surplus", problem_type="open-ended")
