@@ -1447,21 +1447,27 @@ class RayPPOTrainer:
         for idx in valid_indices:
             cap = captions[idx]
             extra_info = batch[idx].non_tensor_batch["extra_info"]
-            # Extract full question (including options for multiple-choice) from raw_prompt.
-            # raw_prompt user content may be a list of dicts (image + text) or a plain string.
-            # We collect all text parts, strip <image> tokens, to get the complete question text.
-            orig_raw_prompt = batch[idx].non_tensor_batch["raw_prompt"]
-            user_content = next(
-                (msg["content"] for msg in orig_raw_prompt if msg.get("role") == "user"), ""
-            )
-            if isinstance(user_content, list):
-                # Multimodal format: list of {"type": "image/text", ...} dicts
-                text_parts = [item["text"] for item in user_content if item.get("type") == "text"]
-                question_raw = " ".join(text_parts)
-            else:
-                question_raw = user_content
+            # Base question from extra_info, strip <image> token
+            question_raw = extra_info.get("question", "")
             question = re.sub(r"<image>\s*", "", question_raw).strip()
             problem_type = extra_info["problem_type"]
+            # For multiple choice, extract and append the options block from raw_prompt.
+            # raw_prompt text part contains "Options:\nA. xx\nB. xx\n..." followed by
+            # the first-rollout instruction tail — we only want the options block.
+            if problem_type == "multiple choice":
+                orig_raw_prompt = batch[idx].non_tensor_batch["raw_prompt"]
+                user_content = next(
+                    (msg["content"] for msg in orig_raw_prompt if msg.get("role") == "user"), ""
+                )
+                if isinstance(user_content, list):
+                    # Multimodal format: list of {"type": "image/text", ...} dicts
+                    text_parts = [item["text"] for item in user_content if item.get("type") == "text"]
+                    text_for_search = " ".join(text_parts)
+                else:
+                    text_for_search = user_content
+                options_match = re.search(r"(Options:\n(?:[A-Z]\.\s*.+\n?)+)", text_for_search)
+                if options_match:
+                    question = question + "\n" + options_match.group(1).rstrip("\n")
             tail = TYPE_TEMPLATE_SECOND_ROLLOUT.get(problem_type, "")
             raw_prompts.append([
                 {"role": "system", "content": SECOND_ROLLOUT_SYSTEM_PROMPT},
