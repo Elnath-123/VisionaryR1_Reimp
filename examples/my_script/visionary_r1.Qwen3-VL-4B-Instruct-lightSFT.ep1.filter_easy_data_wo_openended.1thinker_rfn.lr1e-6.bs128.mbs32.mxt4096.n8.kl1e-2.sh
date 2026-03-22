@@ -38,7 +38,7 @@ rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/rollout_examp
 caption_rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/caption_rollout_examples
 validation_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/validation_examples
 default_local_dir=${RQHOME}/logs/${project_name}/${experiment_name}/checkpoints
-actor_rollout_ref_model_path=${RQHOME}/models/Qwen3-VL/Qwen3-VL-4B-Instruct
+actor_rollout_ref_model_path=${RQHOME}/models/LlamaFactory/sft_qwen3vl_4b_instruct.ep1.lr2e-5
 
 custom_reward_fn_path=${RQHOME}/repos/verl/verl/utils/reward_score/two_rollout_reward.py
 
