@@ -1447,9 +1447,20 @@ class RayPPOTrainer:
         for idx in valid_indices:
             cap = captions[idx]
             extra_info = batch[idx].non_tensor_batch["extra_info"]
-            # Strip <image> token for pure-text question
-            question_raw = extra_info.get("question", "")
-            question = re.sub(r"<image>", "", question_raw).strip()
+            # Extract full question (including options for multiple-choice) from raw_prompt.
+            # raw_prompt user content may be a list of dicts (image + text) or a plain string.
+            # We collect all text parts, strip <image> tokens, to get the complete question text.
+            orig_raw_prompt = batch[idx].non_tensor_batch["raw_prompt"]
+            user_content = next(
+                (msg["content"] for msg in orig_raw_prompt if msg.get("role") == "user"), ""
+            )
+            if isinstance(user_content, list):
+                # Multimodal format: list of {"type": "image/text", ...} dicts
+                text_parts = [item["text"] for item in user_content if item.get("type") == "text"]
+                question_raw = " ".join(text_parts)
+            else:
+                question_raw = user_content
+            question = re.sub(r"<image>\s*", "", question_raw).strip()
             problem_type = extra_info["problem_type"]
             tail = TYPE_TEMPLATE_SECOND_ROLLOUT.get(problem_type, "")
             raw_prompts.append([
