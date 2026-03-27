@@ -9,13 +9,14 @@ export MASTER_PORT=12121
 export WANDB_API_KEY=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
 
 # POLAR reward model server config
-export POLAR_SERVER_ADDRESS="10.67.196.146:8000"
-export POLAR_SERVER_TYPE="vllm"
-export POLAR_MODEL_PATH="${RQHOME}/models/POLAR-7B"
-export POLAR_SIGMOID_BIAS="-6.28"
-export POLAR_SIGMOID_T="1.0"
+POLAR_SERVER_ADDRESS="10.67.196.146:8000"
+POLAR_SERVER_TYPE="vllm"
+POLAR_MODEL_PATH="${RQHOME}/models/POLAR-7B"
+POLAR_SIGMOID_BIAS="-6.28"
+POLAR_SIGMOID_T="1.0"
 
 project_name="Verl"
+sub_project_name="polar_oe_single_ablation"
 experiment_name=$(basename "$0" .sh)
 
 # train_files=${dataset_base_dir}/visionary_r1_filtered_easy_samples_qwen3vl4binstruct.parquet
@@ -31,10 +32,10 @@ for p in "${dataset_paths[@]}"; do
 done
 train_files="${train_files%,}]"
 
-rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/rollout_examples
-caption_rollout_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/caption_rollout_examples
-validation_data_dir=${RQHOME}/logs/${project_name}/${experiment_name}/validation_examples
-default_local_dir=${RQHOME}/logs/${project_name}/${experiment_name}/checkpoints
+rollout_data_dir=${RQHOME}/logs/${project_name}/${sub_project_name}/${experiment_name}/rollout_examples
+caption_rollout_data_dir=${RQHOME}/logs/${project_name}/${sub_project_name}/${experiment_name}/caption_rollout_examples
+validation_data_dir=${RQHOME}/logs/${project_name}/${sub_project_name}/${experiment_name}/validation_examples
+default_local_dir=${RQHOME}/logs/${project_name}/${sub_project_name}/${experiment_name}/checkpoints
 actor_rollout_ref_model_path=${RQHOME}/models/Qwen2.5-VL/Qwen2.5-VL-3B-Instruct
 
 custom_reward_fn_path=${RQHOME}/repos/verl/verl/utils/reward_score/two_rollout_reward_polar_for_oe.py
@@ -99,6 +100,11 @@ python3 -m verl.trainer.main_ppo \
     algorithm.use_kl_in_reward=False \
     custom_reward_function.path=${custom_reward_fn_path} \
     custom_reward_function.name=compute_score \
+    +custom_reward_function.reward_kwargs.polar_server_address=${POLAR_SERVER_ADDRESS} \
+    +custom_reward_function.reward_kwargs.polar_server_type=${POLAR_SERVER_TYPE} \
+    +custom_reward_function.reward_kwargs.polar_model_path=${POLAR_MODEL_PATH} \
+    +custom_reward_function.reward_kwargs.polar_sigmoid_bias=${POLAR_SIGMOID_BIAS} \
+    +custom_reward_function.reward_kwargs.polar_sigmoid_t=${POLAR_SIGMOID_T} \
     reward_model.use_reward_loop=False \
     trainer.critic_warmup=0 \
     trainer.val_before_train=False \
@@ -111,7 +117,7 @@ python3 -m verl.trainer.main_ppo \
     trainer.experiment_name=${experiment_name} \
     trainer.n_gpus_per_node=${N_GPUS} \
     trainer.nnodes=${NNODES} \
-    trainer.save_freq=20 \
+    trainer.save_freq=50 \
     trainer.max_actor_ckpt_to_keep=1 \
     trainer.test_freq=-1 \
     trainer.total_epochs=200 $@

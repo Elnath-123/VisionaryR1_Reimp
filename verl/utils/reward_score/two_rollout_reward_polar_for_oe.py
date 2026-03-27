@@ -21,10 +21,6 @@ from datetime import datetime
 from typing import Optional
 import Levenshtein
 from verl.utils.reward_score.polar_client import get_reward_client
-
-# Sigmoid parameters for POLAR score normalization — override via environment variables
-_POLAR_SIGMOID_BIAS = float(os.environ.get("POLAR_SIGMOID_BIAS", "-6.28"))
-_POLAR_SIGMOID_T    = float(os.environ.get("POLAR_SIGMOID_T", "1.0"))
 from math_verify import parse as math_parse, verify as math_verify
 from mathruler.grader import grade_answer
 import torch
@@ -136,20 +132,32 @@ def mean_relative_accuracy(pred, target, start=0.5, end=0.95, interval=0.05) -> 
     thresholds = torch.arange(start, end + interval/2, interval, dtype=torch.float32)
     return (rel_error < (1 - thresholds)).float().mean().item()
 
-def compute_polar_reward(prompt: str, reference: str, output: str) -> float:
+def compute_polar_reward(
+    prompt: str,
+    reference: str,
+    output: str,
+    sigmoid_bias: float = -6.28,
+    sigmoid_t: float = 1.0,
+    server_address: str = None,
+    server_type: str = None,
+    model_path: str = None,
+) -> float:
     """Call POLAR-7B and map the raw score to [0, 1] via shifted sigmoid.
 
     sigmoid(x) = 1 / (1 + exp(-(x - bias) / T))
-    Default: bias=POLAR_SIGMOID_BIAS, T=POLAR_SIGMOID_T
     """
     try:
-        breakpoint()
-        client = get_reward_client()
+        client_kwargs = {k: v for k, v in {
+            "server_address": server_address,
+            "server_type": server_type,
+            "model_path": model_path,
+        }.items() if v is not None}
+        client = get_reward_client(**client_kwargs)
         scores = client([{"prompt": prompt, "reference": reference, "output": output}])
         if scores is None:
             raise ValueError("reward client returned None")
         raw = scores[0]
-        return 1.0 / (1.0 + math.exp(-(raw - _POLAR_SIGMOID_BIAS) / _POLAR_SIGMOID_T))
+        return 1.0 / (1.0 + math.exp(-(raw - sigmoid_bias) / sigmoid_t))
     except Exception as e:
         print(f"[POLAR] reward request failed: {e}")
         return 0.0
@@ -195,7 +203,14 @@ def compute_accuracy_reward(ans: str, gt_ans: str, **kwargs) -> float:
 
         if ptype == "open-ended":
             polar_prompt = kwargs.get("polar_prompt", "")
-            return compute_polar_reward(polar_prompt, gt, ans)
+            return compute_polar_reward(
+                polar_prompt, gt, ans,
+                sigmoid_bias=kwargs.get("polar_sigmoid_bias", -6.28),
+                sigmoid_t=kwargs.get("polar_sigmoid_t", 1.0),
+                server_address=kwargs.get("polar_server_address"),
+                server_type=kwargs.get("polar_server_type"),
+                model_path=kwargs.get("polar_model_path"),
+            )
 
         if ptype == "math":
             return 1.0 if _math_equivalent(gt, ans) else 0.0

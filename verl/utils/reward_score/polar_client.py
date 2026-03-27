@@ -19,10 +19,9 @@ import requests
 import re
 from transformers import AutoTokenizer
 
-# Config reward model server — override via environment variables
-ADDRESS = os.environ.get("POLAR_SERVER_ADDRESS", "127.0.0.1:13131")
-SERVER_TYPE = os.environ.get("POLAR_SERVER_TYPE", "vllm")  # Options: "sglang", "vllm", "lmdeploy"
-MODEL_PATH = os.environ.get("POLAR_MODEL_PATH", "/root/paddlejob/workspace/env_run/output/rqli/models/POLAR-7B")
+_DEFAULT_ADDRESS = "127.0.0.1:13131"
+_DEFAULT_SERVER_TYPE = "vllm"  # Options: "sglang", "vllm", "lmdeploy"
+_DEFAULT_MODEL_PATH = "/root/paddlejob/workspace/env_run/output/rqli/models/POLAR-7B"
 
 
 class RewardModelClient:
@@ -253,17 +252,24 @@ class RewardModelClient:
 _reward_client = None
 
 
-def get_reward_client():
-    """Get or create a RewardModelClient instance."""
+def get_reward_client(
+    model_path: str = _DEFAULT_MODEL_PATH,
+    server_type: str = _DEFAULT_SERVER_TYPE,
+    server_address: str = _DEFAULT_ADDRESS,
+):
+    """Get or create a RewardModelClient instance.
+
+    On first call the client is created and cached; subsequent calls return the
+    cached instance regardless of arguments (the server config is fixed for the
+    lifetime of the process).
+    """
     global _reward_client
     if _reward_client is None:
-
         _reward_client = RewardModelClient(
-            path=MODEL_PATH,
-            server_type=SERVER_TYPE,
-            server_address=ADDRESS,
+            path=model_path,
+            server_type=server_type,
+            server_address=server_address,
         )
-
     return _reward_client
 
 
