@@ -131,6 +131,9 @@ def mean_relative_accuracy(pred, target, start=0.5, end=0.95, interval=0.05) -> 
     return (rel_error < (1 - thresholds)).float().mean().item()
 
 def compute_rouge_score(reference: str, hypothesis: str) -> float:
+    gt_words = (reference or "").split()
+    if len(gt_words) == 1:
+        return 1.0 if (hypothesis or "").strip().lower() == (reference or "").strip().lower() else 0.0
     scorer = rouge_scorer.RougeScorer(['rouge1', 'rouge2', 'rougeL'], use_stemmer=True)
     scores = scorer.score(reference or "", hypothesis or "")
     return (scores['rouge1'].fmeasure + scores['rouge2'].fmeasure + scores['rougeL'].fmeasure) / 3.0
