@@ -117,7 +117,7 @@ python3 -m verl.trainer.main_ppo \
     trainer.experiment_name=${experiment_name} \
     trainer.n_gpus_per_node=${N_GPUS} \
     trainer.nnodes=${NNODES} \
-    trainer.save_freq=50 \
+    trainer.save_freq=40 \
     trainer.max_actor_ckpt_to_keep=1 \
     trainer.test_freq=-1 \
     trainer.total_epochs=200 $@

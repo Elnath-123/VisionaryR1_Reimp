@@ -1,4 +1,4 @@
-set -x
+# set -x
 # Some models are optimized by vllm ascend. While in some case, e.g. rlhf training, 
 # the optimized model may not be suitable. In this case, set this value to 0 to disable the optimized model.
 export http_proxy="http://agent.baidu.com:8891"
@@ -44,7 +44,8 @@ MAX_RESPONSE_LENGTH=4096
 #for vllm inference
 MAX_NUM_SEQS=16
 MAX_NUM_BATCHED_TOKENS=57600
-MAX_MODEL_LEN= ${MAX_PROMPT_LENGTH} + ${MAX_RESPONSE_LENGTH} + 512
+MAX_MODEL_LEN=$((${MAX_PROMPT_LENGTH} + ${MAX_RESPONSE_LENGTH} + 512))
+
 # 这个val files没有用，只是占个位，在训练中不会执行任何test
 val_files=${RQHOME}/datasets/geo3k/data_processed_wo_instruction_prompt/test.parquet
 
@@ -101,7 +102,7 @@ python3 -m verl.trainer.main_ppo \
     trainer.experiment_name=${experiment_name} \
     trainer.n_gpus_per_node=${N_GPUS} \
     trainer.nnodes=${NNODES} \
-    trainer.save_freq=20 \
+    trainer.save_freq=40 \
     trainer.max_actor_ckpt_to_keep=1 \
     trainer.test_freq=-1 \
     trainer.total_epochs=200 $@

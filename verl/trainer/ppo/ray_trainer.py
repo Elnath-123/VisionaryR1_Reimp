@@ -1790,6 +1790,21 @@ class RayPPOTrainer:
                                 "actor/entropy": entropy_agg.detach().item(),
                                 "perf/mfu/actor_infer": old_log_prob_mfu,
                             }
+                            # Per-data_source actor/entropy
+                            data_sources = batch.non_tensor_batch.get("data_source", None)
+                            if data_sources is not None:
+                                unique_sources = np.unique(data_sources)
+                                for src in unique_sources:
+                                    src_mask = torch.tensor(
+                                        [s == src for s in data_sources], dtype=torch.bool, device=entropys.device
+                                    )
+                                    src_entropy = agg_loss(
+                                        loss_mat=entropys[src_mask],
+                                        loss_mask=response_masks[src_mask],
+                                        loss_agg_mode=actor_config.loss_agg_mode,
+                                        loss_scale_factor=actor_config.loss_scale_factor,
+                                    )
+                                    old_log_prob_metrics[f"actor/entropy/{src}"] = src_entropy.detach().item()
                             metrics.update(old_log_prob_metrics)
                             old_log_prob.batch.pop("entropys")
                             batch = batch.union(old_log_prob)
@@ -1825,6 +1840,17 @@ class RayPPOTrainer:
                             # Log per-component reward means to wandb
                             for key, lst in reward_extra_infos_dict.items():
                                 metrics[f"reward/{key}/mean"] = float(np.mean(lst))
+
+                            # Log per-data_source reward means
+                            data_sources = batch.non_tensor_batch.get("data_source", None)
+                            if data_sources is not None:
+                                unique_sources = np.unique(data_sources)
+                                for src in unique_sources:
+                                    src_mask = np.array([s == src for s in data_sources])
+                                    for key, lst in reward_extra_infos_dict.items():
+                                        src_vals = np.array(lst)[src_mask]
+                                        if len(src_vals) > 0:
+                                            metrics[f"reward/{key}/{src}/mean"] = float(np.mean(src_vals))
 
                         # compute rewards. apply_kl_penalty if available
                         if self.config.algorithm.use_kl_in_reward:
@@ -1952,7 +1978,7 @@ class RayPPOTrainer:
                     }
                 )
                 # collect metrics
-                metrics.update(compute_data_metrics(batch=batch, use_critic=self.use_critic))
+                metrics.update(compute_data_metrics(batch=batch, use_critic=self.use_critic, data_sources=batch.non_tensor_batch.get("data_source", None)))
                 metrics.update(compute_timing_metrics(batch=batch, timing_raw=timing_raw))
                 # TODO: implement actual tflpo and theoretical tflpo
                 n_gpus = self.resource_pool_manager.get_n_gpus()

@@ -77,17 +77,20 @@ def _compute_response_info(batch: DataProto) -> dict[str, Any]:
     )
 
 
-def compute_data_metrics(batch: DataProto, use_critic: bool = True) -> dict[str, Any]:
+def compute_data_metrics(batch: DataProto, use_critic: bool = True, data_sources: np.ndarray = None) -> dict[str, Any]:
     """
     Computes various metrics from a batch of data for PPO training.
 
     This function calculates metrics related to scores, rewards, advantages, returns, values,
     and sequence lengths from a batch of data. It provides statistical information (mean, max, min)
-    for each metric category.
+    for each metric category. When data_sources is provided, also computes per-data_source metrics.
 
     Args:
         batch: A DataProto object containing batch data with token-level scores, rewards, advantages, etc.
         use_critic: Whether to include critic-specific metrics. Defaults to True.
+        data_sources: Optional numpy array of data source identifiers for each sample in the batch.
+            When provided, per-data_source metrics are computed with keys like
+            ``{data_source}/critic/score/mean``, ``{data_source}/response_length/mean``, etc.
 
     Returns:
         A dictionary of metrics including:
@@ -100,6 +103,7 @@ def compute_data_metrics(batch: DataProto, use_critic: bool = True) -> dict[str,
             - response_length/mean, max, min, clip_ratio: Statistics about response lengths
             - prompt_length/mean, max, min, clip_ratio: Statistics about prompt lengths
             - num_turns/mean, max, min: Statistics about the number of multi-turn conversations
+            - {data_source}/...: Per-data_source breakdown of the above metrics (if data_sources is provided)
     """
     sequence_score = batch.batch["token_level_scores"].sum(-1)
     sequence_reward = batch.batch["token_level_rewards"].sum(-1)
@@ -220,6 +224,56 @@ def compute_data_metrics(batch: DataProto, use_critic: bool = True) -> dict[str,
         metrics["tool_call_counts/min"] = tool_call_counts.min()
         metrics["tool_call_counts/max"] = tool_call_counts.max()
         metrics["tool_call_counts/mean"] = tool_call_counts.mean()
+
+    # Per-data_source metrics
+    if data_sources is not None:
+        unique_sources = np.unique(data_sources)
+        for src in unique_sources:
+            src_mask = np.array([s == src for s in data_sources])
+            src_mask_tensor = torch.tensor(src_mask, dtype=torch.bool, device=sequence_score.device)
+
+            # critic/score per data_source
+            src_scores = non_aborted_sequence_score[src_mask_tensor[non_aborted_mask]]
+            if src_scores.numel() > 0:
+                metrics[f"critic/score/{src}/mean"] = torch.mean(src_scores).detach().item()
+                metrics[f"critic/score/{src}/max"] = torch.max(src_scores).detach().item()
+                metrics[f"critic/score/{src}/min"] = torch.min(src_scores).detach().item()
+
+            # critic/rewards per data_source
+            src_rewards = non_aborted_sequence_reward[src_mask_tensor[non_aborted_mask]]
+            if src_rewards.numel() > 0:
+                metrics[f"critic/rewards/{src}/mean"] = torch.mean(src_rewards).detach().item()
+                metrics[f"critic/rewards/{src}/max"] = torch.max(src_rewards).detach().item()
+                metrics[f"critic/rewards/{src}/min"] = torch.min(src_rewards).detach().item()
+
+            # critic/advantages per data_source
+            src_response_mask = response_mask[src_mask_tensor]
+            src_advantages = torch.masked_select(advantages[src_mask_tensor], src_response_mask)
+            if src_advantages.numel() > 0:
+                metrics[f"critic/advantages/{src}/mean"] = torch.mean(src_advantages).detach().item()
+                metrics[f"critic/advantages/{src}/max"] = torch.max(src_advantages).detach().item()
+                metrics[f"critic/advantages/{src}/min"] = torch.min(src_advantages).detach().item()
+
+            # critic/returns per data_source
+            src_returns = torch.masked_select(returns[src_mask_tensor], src_response_mask)
+            if src_returns.numel() > 0:
+                metrics[f"critic/returns/{src}/mean"] = torch.mean(src_returns).detach().item()
+                metrics[f"critic/returns/{src}/max"] = torch.max(src_returns).detach().item()
+                metrics[f"critic/returns/{src}/min"] = torch.min(src_returns).detach().item()
+
+            # response_length per data_source
+            src_response_length = response_length[src_mask_tensor]
+            if src_response_length.numel() > 0:
+                metrics[f"response_length/{src}/mean"] = torch.mean(src_response_length).detach().item()
+                metrics[f"response_length/{src}/max"] = torch.max(src_response_length).detach().item()
+                metrics[f"response_length/{src}/min"] = torch.min(src_response_length).detach().item()
+
+            # prompt_length per data_source
+            src_prompt_length = prompt_length[src_mask_tensor]
+            if src_prompt_length.numel() > 0:
+                metrics[f"prompt_length/{src}/mean"] = torch.mean(src_prompt_length).detach().item()
+                metrics[f"prompt_length/{src}/max"] = torch.max(src_prompt_length).detach().item()
+                metrics[f"prompt_length/{src}/min"] = torch.min(src_prompt_length).detach().item()
 
     return metrics
 
