@@ -64,9 +64,9 @@ MAX_RESPONSE_LENGTH=4096
 MAX_NUM_SEQS=16
 MAX_NUM_BATCHED_TOKENS=57600
 
-ACTOR_MAX_TOKEN_PER_GPU=32768
-ROLLOUT_LOG_PROB_MAX_TOKEN_PER_GPU=32768
-REF_LOG_PROB_MAX_TOKEN_PER_GPU=32768
+ACTOR_MAX_TOKEN_PER_GPU=28672
+ROLLOUT_LOG_PROB_MAX_TOKEN_PER_GPU=28672
+REF_LOG_PROB_MAX_TOKEN_PER_GPU=28672
 
 ACTOR_USE_DYNAMIC_BSZ=True
 REF_USE_DYNAMIC_BSZ=True
@@ -105,7 +105,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.tensor_model_parallel_size=${TP_SIZE} \
     actor_rollout_ref.rollout.name=vllm \
     +actor_rollout_ref.rollout.engine_kwargs.vllm.disable_mm_preprocessor_cache=True \
-    actor_rollout_ref.rollout.gpu_memory_utilization=0.8 \
+    actor_rollout_ref.rollout.gpu_memory_utilization=0.75 \
     actor_rollout_ref.rollout.enable_chunked_prefill=False \
     actor_rollout_ref.rollout.enforce_eager=False \
     actor_rollout_ref.rollout.free_cache_engine=True \
@@ -131,6 +131,6 @@ python3 -m verl.trainer.main_ppo \
     trainer.experiment_name=${experiment_name} \
     trainer.n_gpus_per_node=${N_GPUS} \
     trainer.nnodes=${NNODES} \
-    trainer.save_freq=50 \
+    trainer.save_freq=40 \
     trainer.test_freq=-1 \
     trainer.total_epochs=200 $@
