@@ -26,7 +26,6 @@ dataset_paths=(
     "TabMWP_data_processed_data_processed_filtered_num_train_filtered.parquet"
     "TextVQA_data_processed_data_processed_filtered_num_train_filtered.parquet"
     "ChartQA_data_processed_data_processed_filtered_open_text_train_filtered.parquet"
-    "IconQA_data_processed_data_processed_filtered_num_train_filtered.parquet"
     "Robut_sqa_data_processed_data_processed_filtered_open_text_train_filtered.parquet"
     "TabMWP_data_processed_data_processed_filtered_open_text_train_filtered.parquet"
     "TextVQA_data_processed_data_processed_filtered_open_text_train_filtered.parquet"
