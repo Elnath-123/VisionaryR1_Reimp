@@ -1,17 +1,11 @@
-"""Reward functions for the two-rollout training pipeline.
+"""Reward functions for the training pipeline.
 
-The pipeline generates two rollouts per sample:
-  1. Main rollout  – the model produces a response with <info>/<think>/<answer> tags.
-  2. Caption rollout – a second pass that answers a question derived from <info>.
+The model produces a response with <think>/<answer> tags.
 
-Final reward = accuracy_weight * acc + format_weight * fmt + caption_weight * cap
+Final reward = accuracy_weight * acc + format_weight * fmt
 
 The ``compute_score`` function is the custom_reward_function entry point consumed
-by ``NaiveRewardManager``.  It expects ``extra_info["caption_response"]`` to be
-the decoded text of the second rollout response, injected by the training loop
-(before balance_batch) after the second generation completes.
-``compute_caption_reward`` is called here so that all scoring logic lives in
-this file rather than in the trainer.
+by ``NaiveRewardManager``.
 """
 
 import re
@@ -63,9 +57,9 @@ def extract_numbers(answer):
 
 
 def compute_format_reward(response_str: str) -> float:
-    """Return 1.0 if the response strictly follows <info>…<think>…<answer>… format."""
+    """Return 1.0 if the response strictly follows <think>…<answer>… format."""
     pattern = re.compile(
-        r"<info>.*?</info>\s*<think>.*?</think>\s*<answer>.*?</answer>",
+        r"<think>.*?</think>\s*<answer>.*?</answer>",
         re.DOTALL,
     )
     return 1.0 if re.fullmatch(pattern, response_str) else 0.0
@@ -218,27 +212,20 @@ def compute_score(
     extra_info: dict | None = None,
     accuracy_weight: float = 1.0,
     format_weight: float = 1.0,
-    caption_weight: float = 0.1,
     **kwargs,
 ) -> dict:
-    """Compute the combined two-rollout reward for a single sample.
+    """Compute the reward for a single sample based on accuracy and format.
 
     Args:
         data_source: Dataset identifier (unused here, kept for interface compat).
-        solution_str: Decoded response string from the main rollout, may contain format.
+        solution_str: Decoded response string from the rollout, may contain format.
         ground_truth: Ground-truth answer string without format<answer></answer>.
-        extra_info: Per-sample side-channel dict.  Must contain
-            ``"caption_response"`` (str) – the decoded text of the second
-            rollout response, injected by the training loop before balance_batch.
-            Samples with no valid ``<info>`` tag will have an empty string,
-            which yields caption_reward = 0.0.
+        extra_info: Per-sample side-channel dict.
         accuracy_weight: Weight for the accuracy component.
         format_weight: Weight for the format component.
-        caption_weight: Weight for the caption component.
 
     Returns:
-        dict with keys ``score``, ``accuracy_reward``, ``format_reward``,
-        ``caption_reward``.
+        dict with keys ``score``, ``accuracy_reward``, ``format_reward``.
     """
 
     extracted_solution = extract_answer(solution_str)
@@ -247,17 +234,13 @@ def compute_score(
     acc = compute_accuracy_reward(extracted_solution, extracted_gt, problem_type=problem_type, **kwargs)
     fmt = compute_format_reward(solution_str)
 
-    caption_response = (extra_info or {}).get("caption_response", "")
-    cap = compute_accuracy_reward(caption_response, extracted_gt, problem_type=problem_type, **kwargs) if caption_response else 0.0
-
-    score = accuracy_weight * acc + format_weight * fmt + caption_weight * cap
+    score = accuracy_weight * acc + format_weight * fmt
 
     return {
         "score": score,
         "acc": acc,
         "accuracy_reward": acc,
         "format_reward": fmt,
-        "caption_reward": cap,
     }
 
 if __name__ == "__main__":

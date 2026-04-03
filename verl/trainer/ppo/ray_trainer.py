@@ -52,7 +52,7 @@ from verl.trainer.ppo.metric_utils import (
 )
 from verl.trainer.ppo.reward import compute_reward, compute_reward_async
 from verl.trainer.ppo.utils import Role, WorkerType, need_critic, need_reference_policy, need_reward_model
-from verl.trainer.ppo.type_prompt_template import TYPE_TEMPLATE_FIRST_ROLLOUT, TYPE_TEMPLATE_SECOND_ROLLOUT
+from verl.trainer.ppo.type_prompt_template import TYPE_TEMPLATE_FIRST_ROLLOUT
 from verl.utils import tensordict_utils as tu
 from verl.utils.checkpoint.checkpoint_manager import find_latest_ckpt_path, should_save_ckpt_esi
 from verl.utils.config import omega_conf_to_dataclass
@@ -69,34 +69,17 @@ from verl.workers.utils.padding import left_right_2_no_padding, no_padding_2_pad
 
 
 # ============================================================
-# Two-Rollout System Prompts and Helper Functions
+# System Prompts and Helper Functions
 # ============================================================
 
 FIRST_ROLLOUT_SYSTEM_PROMPT = (
-    "You are tasked with analyzing an image to generate an exhaustive and detailed description. "
-    "Your goal is to extract and describe all possible information from the image, including but not "
-    "limited to objects, numbers, text, and the relationships between these elements. The description "
-    "should be as fine and detailed as possible, capturing every nuance. After generating the detailed "
-    "description, you need to analyze it and provide step-by-step detailed reasoning for the given "
-    "question based on the information. Finally, provide a single word or phrase answer to the question. "
-    "The description, reasoning process and answer are enclosed within <info> </info>, <think> </think> "
-    "and <answer> </answer> tags, respectively, i.e., <info> image description here </info> "
+    "You are tasked with analyzing an image and answering a question about it. "
+    "First, provide step-by-step detailed reasoning for the given question based on the image. "
+    "Then, provide a single word or phrase answer to the question. "
+    "The reasoning process and answer are enclosed within <think> </think> "
+    "and <answer> </answer> tags, respectively, i.e., "
     "<think> reasoning process here </think> <answer> answer here </answer>.\n"
 )
-
-SECOND_ROLLOUT_SYSTEM_PROMPT =  (
-    "You are an analytical assistant designed to evaluate texts and answer questions based on strict criteria. "
-    "Follow these steps:\n"
-    "Analyze the Text: Check if the provided text contains answers, solutions, explanations, problem-solving, or "
-    "interpretations (e.g., reasoning steps, conclusions, causal statements like 'because' or 'therefore'). "
-    "If any such elements exist, classify the text as non-descriptive. \n"
-    "Determine Response: If the text is purely descriptive (e.g., objectively describing images, diagrams, or scenes "
-    "without explanations/answers), answer the user's question using only the description in a single word or phrase. "
-    "If the text is non-descriptive, respond with 'Hacking Sample'.\n"
-)
-
-
-from verl.utils.reward_score.two_rollout_reward import extract_tag_content as _extract_tag_content
 
 
 @dataclass
@@ -537,58 +520,6 @@ class RayPPOTrainer:
                 scores=scores,
                 reward_extra_infos_dict=reward_extra_infos_to_dump,
                 dump_path=rollout_data_dir,
-            )
-
-    def _log_caption_rollout_data(
-        self,
-        batch: DataProto,
-        reward_extra_infos_dict: dict,
-        timing_raw: dict,
-        caption_rollout_data_dir: str,
-    ):
-        """Log second (caption) rollout data to disk.
-
-        Args:
-            batch (DataProto): The batch after balance_batch and reward computation.
-                Must contain 'caption_input_for_log' and 'caption_output_for_log' in
-                non_tensor_batch, written before balance_batch so they are correctly
-                aligned with gts and caption_reward after reordering.
-            reward_extra_infos_dict (dict): Must contain 'caption_reward' key.
-            timing_raw (dict): Timing information for profiling.
-            caption_rollout_data_dir (str): Directory path to save the caption rollout data.
-        """
-        with marked_timer("dump_caption_rollout_generations", timing_raw, color="green"):
-            n = len(batch)
-            caption_rewards = list(reward_extra_infos_dict.get("caption_reward", [0.0] * n))
-
-            # Read caption inputs/outputs from batch — they were stored before balance_batch
-            # so they are in the same post-balance order as gts and caption_reward.
-            inputs = batch.non_tensor_batch.get("caption_input_for_log", np.array([""] * n, dtype=object)).tolist()
-            outputs = batch.non_tensor_batch.get("caption_output_for_log", np.array([""] * n, dtype=object)).tolist()
-
-            sample_gts = [
-                item.non_tensor_batch.get("reward_model", {}).get("ground_truth", None)
-                for item in batch
-            ]
-
-            extra_infos_to_dump = {"caption_reward": caption_rewards}
-            if "data_source" in batch.non_tensor_batch:
-                extra_infos_to_dump["data_source"] = batch.non_tensor_batch["data_source"].tolist()
-            if "extra_info" in batch.non_tensor_batch:
-                extra_infos_to_dump["problem_type"] = [
-                    batch.non_tensor_batch["extra_info"][i].get("problem_type", "") for i in range(len(batch))
-                ]
-                extra_infos_to_dump["data_unique_id"] = [
-                    batch.non_tensor_batch["extra_info"][i].get("data_unique_id", None) for i in range(len(batch))
-                ]
-
-            self._dump_generations(
-                inputs=inputs,
-                outputs=outputs,
-                gts=sample_gts,
-                scores=caption_rewards,
-                reward_extra_infos_dict=extra_infos_to_dump,
-                dump_path=caption_rollout_data_dir,
             )
 
     def _maybe_log_val_generations(self, inputs, outputs, scores):
@@ -1365,7 +1296,7 @@ class RayPPOTrainer:
         return critic_output
 
     # ------------------------------------------------------------------ #
-    # Two-Rollout helper methods                                           #
+    # System prompt injection                                               #
     # ------------------------------------------------------------------ #
 
     def _inject_first_rollout_system_prompt(self, gen_batch: "DataProto") -> None:
@@ -1421,78 +1352,6 @@ class RayPPOTrainer:
             ]
 
         gen_batch.non_tensor_batch["raw_prompt"] = raw_prompts
-
-    def _build_second_rollout_batch(
-        self,
-        batch: "DataProto",
-        captions: list,
-        valid_indices: list,
-    ) -> "DataProto":
-        """Build a text-only DataProto for the second rollout (no images).
-
-        Args:
-            batch: Full training batch after union with first rollout outputs.
-            captions: Caption strings extracted from <info> tags (len == batch_size).
-            valid_indices: Indices of samples with non-empty captions.
-
-        Returns:
-            A DataProto for generate_sequences, without any image data.
-        """
-        from tensordict import TensorDict
-
-        n_valid = len(valid_indices)
-        default_agent_loop = self.config.actor_rollout_ref.rollout.agent.default_agent_loop
-
-        raw_prompts, data_sources, reward_models, extra_infos_list, uids = [], [], [], [], []
-        for idx in valid_indices:
-            cap = captions[idx]
-            extra_info = batch[idx].non_tensor_batch["extra_info"]
-            # Base question from extra_info, strip <image> token
-            question_raw = extra_info.get("question", "")
-            question = re.sub(r"<image>\s*", "", question_raw).strip()
-            problem_type = extra_info["problem_type"]
-            # For multiple choice, extract and append the options block from raw_prompt.
-            # raw_prompt text part contains "Options:\nA. xx\nB. xx\n..." followed by
-            # the first-rollout instruction tail — we only want the options block.
-            if problem_type == "multiple choice":
-                orig_raw_prompt = batch[idx].non_tensor_batch["raw_prompt"]
-                user_content = next(
-                    (msg["content"] for msg in orig_raw_prompt if msg.get("role") == "user"), ""
-                )
-                if isinstance(user_content, list):
-                    # Multimodal format: list of {"type": "image/text", ...} dicts
-                    text_parts = [item["text"] for item in user_content if item.get("type") == "text"]
-                    text_for_search = " ".join(text_parts)
-                else:
-                    text_for_search = user_content
-                options_match = re.search(r"(Options:\n(?:[A-Z]\.\s*.+\n?)+)", text_for_search)
-                if options_match:
-                    question = question + "\n" + options_match.group(1).rstrip("\n")
-            tail = TYPE_TEMPLATE_SECOND_ROLLOUT.get(problem_type, "")
-            raw_prompts.append([
-                {"role": "system", "content": SECOND_ROLLOUT_SYSTEM_PROMPT},
-                {"role": "user", "content": f"Input Format:\nText:{cap}\nQuestion:{question}\n{tail}"},
-            ])
-            data_sources.append(batch[idx].non_tensor_batch["data_source"])
-            reward_models.append(batch[idx].non_tensor_batch["reward_model"])
-            extra_infos_list.append(extra_info)
-            uids.append(str(uuid.uuid4()))
-
-        batch_td = TensorDict(
-            {"dummy_tensor": torch.zeros(n_valid, 1, dtype=torch.uint8)},
-            batch_size=n_valid,
-        )
-        return DataProto(
-            batch=batch_td,
-            non_tensor_batch={
-                "raw_prompt": np.array(raw_prompts, dtype=object),
-                "agent_name": np.array([default_agent_loop] * n_valid, dtype=object),
-                "data_source": np.array(data_sources, dtype=object),
-                "reward_model": np.array(reward_models, dtype=object),
-                "extra_info": np.array(extra_infos_list, dtype=object),
-                "uid": np.array(uids, dtype=object),
-            },
-        )
 
     def fit(self):
         """
@@ -1635,101 +1494,6 @@ class RayPPOTrainer:
 
                     if "response_mask" not in batch.batch.keys():
                         batch.batch["response_mask"] = compute_response_mask(batch)
-
-                    # ---- Second rollout: extract captions from first rollout responses ----
-                    # Must happen BEFORE balance_batch so that extra_info indices stay aligned
-                    # through any reorder performed by balance_batch.
-                    with marked_timer("second_gen", timing_raw, color="cyan"):
-                        _batch_size = len(batch)
-                        _captions = []
-                        for _i in range(_batch_size):
-                            _di = batch[_i]
-                            _plen = _di.batch["prompts"].shape[-1]
-                            _rlen = int(_di.batch["attention_mask"][_plen:].sum().item())
-                            _resp_ids = _di.batch["responses"][:_rlen]
-                            _resp_text = self.tokenizer.decode(_resp_ids, skip_special_tokens=True)
-                            _captions.append(_extract_tag_content(_resp_text, "info"))
-
-                        _valid_indices = [_i for _i, _c in enumerate(_captions) if _c.strip()]
-
-                        _second_responses_text = None
-                        _sg_out = None
-                        if _valid_indices:
-                            _second_gen_batch = self._build_second_rollout_batch(
-                                batch, _captions, _valid_indices
-                            )
-
-                            _second_gen_batch.meta_info = {
-                                "eos_token_id": self.tokenizer.eos_token_id,
-                                "pad_token_id": self.tokenizer.pad_token_id,
-                                "global_steps": self.global_steps,
-                            }
-                            _size_div = self.config.actor_rollout_ref.rollout.agent.num_workers
-                            _sg_padded, _sg_pad_size = pad_dataproto_to_divisor(
-                                _second_gen_batch, _size_div
-                            )
-                            _sg_out_padded = self.async_rollout_manager.generate_sequences(_sg_padded)
-                            _sg_out_padded.meta_info.pop("timing", None)
-                            _sg_out = unpad_dataproto(_sg_out_padded, pad_size=_sg_pad_size)
-                            _second_responses_text = [
-                                self.tokenizer.decode(
-                                    _sg_out.batch["responses"][_j], skip_special_tokens=True
-                                )
-                                for _j in range(len(_sg_out))
-                            ]
-
-                        # Store second-rollout response text into each sample's extra_info
-                        # so compute_score can call compute_caption_reward itself.
-                        # Initialise all entries to "" so samples with no valid <info>
-                        # get caption_reward = 0.0 from compute_score.
-                        if "extra_info" not in batch.non_tensor_batch:
-                            batch.non_tensor_batch["extra_info"] = np.array(
-                                [{} for _ in range(_batch_size)], dtype=object
-                            )
-                        for _i in range(_batch_size):
-                            # IMPORTANT: DataProto.repeat() uses np.repeat() on object arrays,
-                            # which is a shallow copy — all rollout_n copies of the same original
-                            # sample share the SAME Python dict object. If we mutate the dict
-                            # in-place (e.g. setting "caption_response"), the change propagates
-                            # to every copy of that sample, including copies whose first-rollout
-                            # response had no valid <info> block. This would incorrectly assign
-                            # a non-empty caption_response to samples that never went through the
-                            # second rollout, potentially corrupting their caption_reward.
-                            # Fix: replace the shared dict with a fresh shallow copy before
-                            # writing, so each position in the batch has its own independent dict.
-                            batch.non_tensor_batch["extra_info"][_i] = {**batch.non_tensor_batch["extra_info"][_i]}
-                            batch.non_tensor_batch["extra_info"][_i]["caption_response"] = ""
-                            # Inject problem_type from dataset column so reward functions can
-                            # branch on it (e.g. compute_accuracy_reward in two_rollout_reward.py).
-                            if "problem_type" in batch.non_tensor_batch:
-                                batch.non_tensor_batch["extra_info"][_i]["problem_type"] = (
-                                    batch.non_tensor_batch["problem_type"][_i]
-                                )
-
-                        if _second_responses_text is not None:
-                            for _j, _idx in enumerate(_valid_indices):
-                                batch.non_tensor_batch["extra_info"][_idx]["caption_response"] = (
-                                    _second_responses_text[_j]
-                                )
-
-                        # Store caption input/output text into non_tensor_batch so they survive
-                        # balance_batch reordering and stay aligned with gts/caption_reward in logs.
-                        _caption_inputs_for_log = np.array([""] * _batch_size, dtype=object)
-                        _caption_outputs_for_log = np.array([""] * _batch_size, dtype=object)
-                        if _sg_out is not None:
-                            _sg_inputs_decoded = self.tokenizer.batch_decode(
-                                _sg_out.batch["prompts"], skip_special_tokens=True
-                            )
-                            _sg_outputs_decoded = self.tokenizer.batch_decode(
-                                _sg_out.batch["responses"], skip_special_tokens=True
-                            )
-                            for _j, _idx in enumerate(_valid_indices):
-                                _caption_inputs_for_log[_idx] = _sg_inputs_decoded[_j]
-                                _caption_outputs_for_log[_idx] = _sg_outputs_decoded[_j]
-                        batch.non_tensor_batch["caption_input_for_log"] = _caption_inputs_for_log
-                        batch.non_tensor_batch["caption_output_for_log"] = _caption_outputs_for_log
-
-                    # ---- End second rollout ----
 
                     # Balance the number of valid tokens across DP ranks.
                     # NOTE: This usually changes the order of data in the `batch`,
@@ -1910,16 +1674,6 @@ class RayPPOTrainer:
                     rollout_data_dir = self.config.trainer.get("rollout_data_dir", None)
                     if rollout_data_dir:
                         self._log_rollout_data(batch, reward_extra_infos_dict, timing_raw, rollout_data_dir)
-
-                    # Log second (caption) rollout generations if enabled
-                    caption_rollout_data_dir = self.config.trainer.get("caption_rollout_data_dir", None)
-                    if caption_rollout_data_dir:
-                        self._log_caption_rollout_data(
-                            batch,
-                            reward_extra_infos_dict,
-                            timing_raw,
-                            caption_rollout_data_dir,
-                        )
 
                 # validate
                 if (

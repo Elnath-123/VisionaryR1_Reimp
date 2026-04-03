@@ -1,49 +1,43 @@
 TYPE_TEMPLATE_FIRST_ROLLOUT ={
     "multiple choice": (
-        "First provide a caption in <info>...</info> tags. "
-        "Then provide your reasoning in <think>...</think> tags. "
-        "Finally output only the option letter (e.g., A, B, C, D) "
+        "First provide your reasoning in <think>...</think> tags. "
+        "Then output only the option letter (e.g., A, B, C, D) "
         "within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
         "<answer>A</answer>"
     ),
 
     "numerical": (
-        "First provide a caption in <info>...</info> tags. "
-        "Then provide your reasoning in <think>...</think> tags. "
-        "Finally output only the numerical value within the <answer>...</answer> tags.\n"
+        "First provide your reasoning in <think>...</think> tags. "
+        "Then output only the numerical value within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
         "<answer>3.14</answer>"
     ),
 
     "OCR": (
-        "First provide a caption in <info>...</info> tags. "
-        "Then provide your reasoning in <think>...</think> tags. "
-        "Finally output only the transcribed text within the <answer>...</answer> tags.\n"
+        "First provide your reasoning in <think>...</think> tags. "
+        "Then output only the transcribed text within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
         "<answer>Hello World</answer>"
     ),
 
     "open-ended": (
-        "First provide a caption in <info>...</info> tags. "
-        "Then provide your reasoning in <think>...</think> tags. "
-        "Finally output only your answer text within the <answer>...</answer> tags.\n"
+        "First provide your reasoning in <think>...</think> tags. "
+        "Then output only your answer text within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
         "<answer>The capital of France is Paris.</answer>"
     ),
 
     "regression": (
-        "First provide a caption in <info>...</info> tags. "
-        "Then provide your reasoning in <think>...</think> tags. "
-        "Finally output only the numerical value within the <answer>...</answer> tags.\n"
+        "First provide your reasoning in <think>...</think> tags. "
+        "Then output only the numerical value within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
         "<answer>42.7</answer>"
     ),
 
     "math": (
-        "First provide a caption in <info>...</info> tags. "
-        "Then provide your reasoning in <think>...</think> tags. "
-        "Finally output only the final result (a number or LaTeX formula) "
+        "First provide your reasoning in <think>...</think> tags. "
+        "Then output only the final result (a number or LaTeX formula) "
         "within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
         "<answer>$$-\\dfrac{3}{2}$$</answer>"
