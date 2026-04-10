@@ -76,9 +76,9 @@ FIRST_ROLLOUT_SYSTEM_PROMPT = (
     "You are tasked with analyzing an image and answering a question about it. "
     "First, provide step-by-step detailed reasoning for the given question based on the image. "
     "Then, provide a single word or phrase answer to the question. "
-    "The reasoning process and answer are enclosed within <think> </think> "
+    "The reasoning process and answer are enclosed within <thought> </thought> "
     "and <answer> </answer> tags, respectively, i.e., "
-    "<think> reasoning process here </think> <answer> answer here </answer>.\n"
+    "<thought> reasoning process here </thought> <answer> answer here </answer>.\n"
 )
 
 

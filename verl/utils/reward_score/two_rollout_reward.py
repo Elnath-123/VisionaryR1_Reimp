@@ -1,6 +1,6 @@
 """Reward functions for the training pipeline.
 
-The model produces a response with <think>/<answer> tags.
+The model produces a response with <thought>/<answer> tags.
 
 Final reward = accuracy_weight * acc + format_weight * fmt
 
@@ -57,9 +57,9 @@ def extract_numbers(answer):
 
 
 def compute_format_reward(response_str: str) -> float:
-    """Return 1.0 if the response strictly follows <think>…<answer>… format."""
+    """Return 1.0 if the response strictly follows <thought>…<answer>… format."""
     pattern = re.compile(
-        r"<think>.*?</think>\s*<answer>.*?</answer>",
+        r"<thought>.*?</thought>\s*<answer>.*?</answer>",
         re.DOTALL,
     )
     return 1.0 if re.fullmatch(pattern, response_str) else 0.0
