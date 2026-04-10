@@ -9,6 +9,7 @@
 # This source code is licensed under the BSD-style license in https://github.com/pytorch/torchtune/blob/main/LICENSE
 
 import logging
+import os
 
 import torch
 
@@ -99,10 +100,14 @@ def get_nccl_backend() -> str:
 
     Returns the appropriate collective communication backend for the
     detected accelerator (HCCL for Ascend NPU, NCCL for CUDA).
+    Can be overridden via VERL_DIST_BACKEND environment variable.
 
     Returns:
         str: Backend name ('hccl' for NPU, 'nccl' for CUDA/default).
     """
+    override = os.environ.get("VERL_DIST_BACKEND")
+    if override:
+        return override
     if is_npu_available:
         return "hccl"
     else:
