@@ -1,7 +1,7 @@
 """Reward functions for the two-rollout training pipeline.
 
 The pipeline generates two rollouts per sample:
-  1. Main rollout  – the model produces a response with <info>/<think>/<answer> tags.
+  1. Main rollout  – the model produces a response with <info>/<thought>/<answer> tags.
   2. Caption rollout – a second pass that answers a question derived from <info>.
 
 Final reward = accuracy_weight * acc + format_weight * fmt + caption_weight * cap
@@ -63,9 +63,9 @@ def extract_numbers(answer):
 
 
 def compute_format_reward(response_str: str) -> float:
-    """Return 1.0 if the response strictly follows <info>…<think>…<answer>… format."""
+    """Return 1.0 if the response strictly follows <info>…<thought>…<answer>… format."""
     pattern = re.compile(
-        r"<info>.*?</info>\s*<think>.*?</think>\s*<answer>.*?</answer>",
+        r"<info>.*?</info>\s*<thought>.*?</thought>\s*<answer>.*?</answer>",
         re.DOTALL,
     )
     return 1.0 if re.fullmatch(pattern, response_str) else 0.0

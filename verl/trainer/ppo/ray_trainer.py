@@ -79,9 +79,9 @@ FIRST_ROLLOUT_SYSTEM_PROMPT = (
     "should be as fine and detailed as possible, capturing every nuance. After generating the detailed "
     "description, you need to analyze it and provide step-by-step detailed reasoning for the given "
     "question based on the information. Finally, provide a single word or phrase answer to the question. "
-    "The description, reasoning process and answer are enclosed within <info> </info>, <think> </think> "
+    "The description, reasoning process and answer are enclosed within <info> </info>, <thought> </thought> "
     "and <answer> </answer> tags, respectively, i.e., <info> image description here </info> "
-    "<think> reasoning process here </think> <answer> answer here </answer>.\n"
+    "<thought> reasoning process here </thought> <answer> answer here </answer>.\n"
 )
 
 SECOND_ROLLOUT_SYSTEM_PROMPT =  (
