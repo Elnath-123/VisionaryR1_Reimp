@@ -320,6 +320,7 @@ def compute_rollout_correction_weights(
     response_mask: torch.Tensor,
     rollout_is: str = "token",
     rollout_is_threshold: float = 2.0,
+    rollout_is_threshold_lower: float = None,
     rollout_is_batch_normalize: bool = False,
 ) -> tuple[torch.Tensor, dict[str, float]]:
     """Compute importance sampling weights to correct for off-policy distribution shifts.
@@ -357,14 +358,14 @@ def compute_rollout_correction_weights(
                 - rollout_is_batch_norm_factor: Normalization factor (only if batch_normalize=True)
     """
     # Validate input parameters
-    valid_is_levels = {"token", "sequence"}
+    valid_is_levels = {"token", "sequence", "icepop"}
     if rollout_is not in valid_is_levels:
         raise ValueError(f"Invalid rollout_is: {rollout_is}. Must be one of {valid_is_levels}.")
     if rollout_is_threshold <= 0:
         raise ValueError(f"rollout_is_threshold must be positive, got {rollout_is_threshold}.")
 
     # Compute IS weights from log ratio (handles different aggregation levels)
-    if rollout_is == "token":
+    if rollout_is == "token" or rollout_is == "icepop":
         # Per-token IS weight: exp(log(π_train/π_rollout)) with safety clamp
         log_ratio_for_metrics: torch.Tensor = log_ratio
         log_ratio_safe: torch.Tensor = torch.clamp(log_ratio, min=-SAFETY_BOUND, max=SAFETY_BOUND)
@@ -393,15 +394,22 @@ def compute_rollout_correction_weights(
         response_mask=response_mask,
         rollout_is=rollout_is,
         rollout_is_threshold=rollout_is_threshold,
+        rollout_is_threshold_lower=rollout_is_threshold_lower
     )
 
-    # Truncate extreme weights (TIS: Truncated Importance Sampling)
-    rollout_is_weights = rollout_is_weights.clamp(max=rollout_is_threshold)
+    if rollout_is == "icepop":
+        # 找出超出范围的掩码
+        mask_icepop = (rollout_is_weights > rollout_is_threshold) | (rollout_is_weights < rollout_is_threshold_lower)
+        rollout_is_weights[mask_icepop] = 0
+    else:
+        # Truncate extreme weights (TIS: Truncated Importance Sampling)
+        rollout_is_weights = rollout_is_weights.clamp(max=rollout_is_threshold)
 
     # Detach weights to prevent gradient flow (mathematically required by IS theory)
     # IS weights change the measure, not the objective. See §3.2.2 in docs/algo/rollout_corr_math.md
     rollout_is_weights = rollout_is_weights.detach()
 
+    metrics["rollout_is_weights_mean"] =  verl_F.masked_mean(rollout_is_weights, response_mask).item()
     # Apply batch normalization if requested
     if rollout_is_batch_normalize:
         # Compute mean based on aggregation level
@@ -441,6 +449,7 @@ def compute_is_metrics(
     response_mask: torch.Tensor,
     rollout_is: str,
     rollout_is_threshold: float,
+    rollout_is_threshold_lower: float,
 ) -> dict[str, float]:
     """Compute comprehensive metrics for truncated importance sampling weights.
 
@@ -466,7 +475,10 @@ def compute_is_metrics(
     metrics: dict[str, float] = {}
     device: torch.device = rollout_is_weights.device
     # Default lower threshold (reciprocal of upper threshold)
-    rollout_is_threshold_lower: float = 1.0 / rollout_is_threshold
+    # rollout_is_threshold_lower: float = 1.0 / rollout_is_threshold
+    rollout_is_threshold_lower = rollout_is_threshold_lower if rollout_is_threshold_lower is not None else 1.0 / rollout_is_threshold # icepop
+    metrics["rollout_is_threshold"] = rollout_is_threshold # # icepop
+    metrics["rollout_is_threshold_lower"] = rollout_is_threshold_lower # # icepop
 
     # Precompute log thresholds for accurate checks
     log_threshold_upper: torch.Tensor = torch.log(torch.tensor(rollout_is_threshold, device=device))
@@ -556,6 +568,7 @@ def compute_rollout_correction_and_rejection_mask(
     response_mask: torch.Tensor,
     rollout_is: Optional[str] = None,
     rollout_is_threshold: Optional[float] = 2.0,
+    rollout_is_threshold_lower: Optional[float] = None, # LGH: icepop
     rollout_rs: Optional[str] = None,
     rollout_rs_threshold: Optional[float] = 2.0,
     rollout_rs_threshold_lower: Optional[float] = None,
@@ -632,6 +645,7 @@ def compute_rollout_correction_and_rejection_mask(
             response_mask=response_mask,
             rollout_is=rollout_is,
             rollout_is_threshold=rollout_is_threshold,
+            rollout_is_threshold_lower=rollout_is_threshold_lower,
             rollout_is_batch_normalize=rollout_is_batch_normalize,
         )
         metrics.update(is_metrics)
@@ -844,6 +858,7 @@ def compute_rollout_correction_and_add_to_batch(
     # Get new API parameters directly from config
     rollout_is = rollout_corr_config.get("rollout_is", None)
     rollout_is_threshold = rollout_corr_config.get("rollout_is_threshold", 2.0)
+    rollout_is_threshold_lower = rollout_corr_config.get("rollout_is_threshold_lower", None) # LGH: icepop
     rollout_rs = rollout_corr_config.get("rollout_rs", None)
     rollout_rs_threshold = rollout_corr_config.get("rollout_rs_threshold", None)
     rollout_rs_threshold_lower = rollout_corr_config.get("rollout_rs_threshold_lower", None)
@@ -857,6 +872,7 @@ def compute_rollout_correction_and_add_to_batch(
         response_mask=batch.batch["response_mask"],
         rollout_is=rollout_is,
         rollout_is_threshold=rollout_is_threshold,
+        rollout_is_threshold_lower=rollout_is_threshold_lower,  # LGH: icepop 
         rollout_rs=rollout_rs,
         rollout_rs_threshold=rollout_rs_threshold,
         rollout_rs_threshold_lower=rollout_rs_threshold_lower,
