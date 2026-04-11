@@ -6,7 +6,7 @@
 # export LD_LIBRARY_PATH=/root/miniconda3/envs/verl_070_a800/lib/python3.12/site-packages/nvidia/cudnn/lib:$LD_LIBRARY_PATH
 
 # Workaround: use gloo backend to avoid NCCL + CUDA driver 525 SIGSEGV in Ray workers
-export VERL_DIST_BACKEND=gloo
+# export VERL_DIST_BACKEND=gloo
 
 export http_proxy="http://agent.baidu.com:8891"
 export https_proxy="http://agent.baidu.com:8891"
@@ -69,21 +69,27 @@ TRAIN_BS=16
 MINI_TRAIN_BS=4
 TP_SIZE=1
 NNODES=1 # 2
-N_GPUS=1 # 8
-ROLLOUT_N=2 # 8 
+N_GPUS=8 # 8
+ROLLOUT_N=4 # 8 
 
-MAX_PROMPT_LENGTH=2048 # 18000
-MAX_RESPONSE_LENGTH=2048
+USE_KL_LOSS=False
+
+ROLLOUT_IS=icepop
+ICE_POP_CLIP_LOW=0.5
+ICE_POP_CLIP_HIGH=2
+
+MAX_PROMPT_LENGTH=1024 # 18000
+MAX_RESPONSE_LENGTH=1024
 #for vllm inference
 MAX_NUM_SEQS=4 #16
 MAX_NUM_BATCHED_TOKENS=8192 #57600
 
-ACTOR_MAX_TOKEN_PER_GPU=4096 #28672
-ROLLOUT_LOG_PROB_MAX_TOKEN_PER_GPU=4096 #28672
-REF_LOG_PROB_MAX_TOKEN_PER_GPU=4096 #28672
+ACTOR_MAX_TOKEN_PER_GPU=2048 #28672
+ROLLOUT_LOG_PROB_MAX_TOKEN_PER_GPU=2048 #28672
+# REF_LOG_PROB_MAX_TOKEN_PER_GPU=2048 #28672
 
 ACTOR_USE_DYNAMIC_BSZ=True
-REF_USE_DYNAMIC_BSZ=True
+# REF_USE_DYNAMIC_BSZ=True
 ROLLOUT_USE_DYNAMIC_BSZ=True
 
 # 这个val files没有用，只是占个位，在训练中不会执行任何test
@@ -112,7 +118,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.actor.use_dynamic_bsz=${ACTOR_USE_DYNAMIC_BSZ} \
     actor_rollout_ref.actor.ppo_mini_batch_size=${MINI_TRAIN_BS} \
     actor_rollout_ref.actor.ppo_max_token_len_per_gpu=${ACTOR_MAX_TOKEN_PER_GPU} \
-    actor_rollout_ref.actor.use_kl_loss=True \
+    actor_rollout_ref.actor.use_kl_loss=${USE_KL_LOSS} \
     actor_rollout_ref.actor.kl_loss_coef=0.01 \
     actor_rollout_ref.actor.kl_loss_type=low_var_kl \
     actor_rollout_ref.actor.entropy_coeff=0 \
@@ -134,10 +140,11 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.max_num_batched_tokens=${MAX_NUM_BATCHED_TOKENS} \
     actor_rollout_ref.rollout.max_model_len=$(($MAX_PROMPT_LENGTH + $MAX_RESPONSE_LENGTH)) \
     actor_rollout_ref.rollout.calculate_log_probs=True \
-    actor_rollout_ref.ref.log_prob_use_dynamic_bsz=${REF_USE_DYNAMIC_BSZ} \
-    actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=${REF_LOG_PROB_MAX_TOKEN_PER_GPU} \
-    actor_rollout_ref.ref.fsdp_config.param_offload=True \
     algorithm.use_kl_in_reward=False \
+    algorithm.rollout_correction.rollout_is=${ROLLOUT_IS} \
+    algorithm.rollout_correction.rollout_is_threshold=${ICE_POP_CLIP_HIGH} \
+    algorithm.rollout_correction.rollout_is_threshold_lower=${ICE_POP_CLIP_LOW} \
+    algorithm.rollout_correction.rollout_is_batch_normalize=False \
     custom_reward_function.path=${custom_reward_fn_path} \
     custom_reward_function.name=compute_score \
     reward_model.use_reward_loop=False \

@@ -8,6 +8,9 @@ rollout_is: null
 # Upper threshold for IS weight truncation (typical: 2.0-5.0)
 rollout_is_threshold: 2.0
 
+# lower threshold for icepop
+rollout_is_threshold_lower: null
+
 # RS aggregation level: null (disabled), "token", "sequence", "geometric"
 rollout_rs: null
 

@@ -982,9 +982,10 @@ def compute_policy_loss_vanilla(
     pg_losses = torch.where(advantages < 0, clip_pg_losses2, clip_pg_losses1)
 
     # Apply rollout correction weights if provided
+    rollout_is_weights_mean = 0
     if rollout_is_weights is not None:
         pg_losses = pg_losses * rollout_is_weights
-
+        rollout_is_weights_mean = verl_F.masked_mean(rollout_is_weights, response_mask).detach().item() # LGH icepop
     pg_loss = agg_loss(
         loss_mat=pg_losses, loss_mask=response_mask, loss_agg_mode=loss_agg_mode, **config.global_batch_info
     )
@@ -993,6 +994,7 @@ def compute_policy_loss_vanilla(
         "actor/pg_clipfrac": pg_clipfrac.detach().item(),
         "actor/ppo_kl": ppo_kl.detach().item(),
         "actor/pg_clipfrac_lower": pg_clipfrac_lower.detach().item(),
+        "actor/rollout_is_weights_mean": rollout_is_weights_mean,
     }
     return pg_loss, pg_metrics
 
