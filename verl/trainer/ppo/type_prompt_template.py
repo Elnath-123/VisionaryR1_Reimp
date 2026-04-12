@@ -1,7 +1,7 @@
 TYPE_TEMPLATE_FIRST_ROLLOUT ={
     "multiple choice": (
         "First provide a caption in <info>...</info> tags. "
-        "Then provide your reasoning in <think>...</think> tags. "
+        "Then provide your reasoning in <thought>...</thought> tags. "
         "Finally output only the option letter (e.g., A, B, C, D) "
         "within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
@@ -10,7 +10,7 @@ TYPE_TEMPLATE_FIRST_ROLLOUT ={
 
     "numerical": (
         "First provide a caption in <info>...</info> tags. "
-        "Then provide your reasoning in <think>...</think> tags. "
+        "Then provide your reasoning in <thought>...</thought> tags. "
         "Finally output only the numerical value within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
         "<answer>3.14</answer>"
@@ -18,7 +18,7 @@ TYPE_TEMPLATE_FIRST_ROLLOUT ={
 
     "OCR": (
         "First provide a caption in <info>...</info> tags. "
-        "Then provide your reasoning in <think>...</think> tags. "
+        "Then provide your reasoning in <thought>...</thought> tags. "
         "Finally output only the transcribed text within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
         "<answer>Hello World</answer>"
@@ -26,7 +26,7 @@ TYPE_TEMPLATE_FIRST_ROLLOUT ={
 
     "open-ended": (
         "First provide a caption in <info>...</info> tags. "
-        "Then provide your reasoning in <think>...</think> tags. "
+        "Then provide your reasoning in <thought>...</thought> tags. "
         "Finally output only your answer text within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
         "<answer>The capital of France is Paris.</answer>"
@@ -34,7 +34,7 @@ TYPE_TEMPLATE_FIRST_ROLLOUT ={
 
     "regression": (
         "First provide a caption in <info>...</info> tags. "
-        "Then provide your reasoning in <think>...</think> tags. "
+        "Then provide your reasoning in <thought>...</thought> tags. "
         "Finally output only the numerical value within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
         "<answer>42.7</answer>"
@@ -42,7 +42,7 @@ TYPE_TEMPLATE_FIRST_ROLLOUT ={
 
     "math": (
         "First provide a caption in <info>...</info> tags. "
-        "Then provide your reasoning in <think>...</think> tags. "
+        "Then provide your reasoning in <thought>...</thought> tags. "
         "Finally output only the final result (a number or LaTeX formula) "
         "within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
