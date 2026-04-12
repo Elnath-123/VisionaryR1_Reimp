@@ -1,6 +1,6 @@
 TYPE_TEMPLATE_FIRST_ROLLOUT ={
     "multiple choice": (
-        "First provide your reasoning in <think>...</think> tags. "
+        "First provide your reasoning in <thought>...</thought> tags. "
         "Then output only the option letter (e.g., A, B, C, D) "
         "within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
@@ -8,35 +8,35 @@ TYPE_TEMPLATE_FIRST_ROLLOUT ={
     ),
 
     "numerical": (
-        "First provide your reasoning in <think>...</think> tags. "
+        "First provide your reasoning in <thought>...</thought> tags. "
         "Then output only the numerical value within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
         "<answer>3.14</answer>"
     ),
 
     "OCR": (
-        "First provide your reasoning in <think>...</think> tags. "
+        "First provide your reasoning in <thought>...</thought> tags. "
         "Then output only the transcribed text within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
         "<answer>Hello World</answer>"
     ),
 
     "open-ended": (
-        "First provide your reasoning in <think>...</think> tags. "
+        "First provide your reasoning in <thought>...</thought> tags. "
         "Then output only your answer text within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
         "<answer>The capital of France is Paris.</answer>"
     ),
 
     "regression": (
-        "First provide your reasoning in <think>...</think> tags. "
+        "First provide your reasoning in <thought>...</thought> tags. "
         "Then output only the numerical value within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
         "<answer>42.7</answer>"
     ),
 
     "math": (
-        "First provide your reasoning in <think>...</think> tags. "
+        "First provide your reasoning in <thought>...</thought> tags. "
         "Then output only the final result (a number or LaTeX formula) "
         "within the <answer>...</answer> tags.\n"
         "Example of the <answer> tag format:\n"
