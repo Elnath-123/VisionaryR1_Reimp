@@ -350,6 +350,19 @@ class RayPPOTrainer:
         self.reward_fn = reward_fn
         self.val_reward_fn = val_reward_fn
 
+        # Load system prompts: from config file or fall back to hardcoded defaults
+        _prompt_cfg_file = config.algorithm.get("prompt_config_file", None)
+        if _prompt_cfg_file:
+            import yaml
+            with open(_prompt_cfg_file, "r") as f:
+                _prompt_cfg = yaml.safe_load(f)
+            self.first_rollout_system_prompt = _prompt_cfg["first_rollout_system_prompt"]
+            self.second_rollout_system_prompt = _prompt_cfg["second_rollout_system_prompt"]
+            print(f"Loaded system prompts from {_prompt_cfg_file}")
+        else:
+            self.first_rollout_system_prompt = FIRST_ROLLOUT_SYSTEM_PROMPT
+            self.second_rollout_system_prompt = SECOND_ROLLOUT_SYSTEM_PROMPT
+
         self.hybrid_engine = config.actor_rollout_ref.hybrid_engine
         assert self.hybrid_engine, "Currently, only support hybrid engine"
 
@@ -1416,7 +1429,7 @@ class RayPPOTrainer:
                             break
             
             raw_prompts[i] = [
-                {"role": "system", "content": FIRST_ROLLOUT_SYSTEM_PROMPT},
+                {"role": "system", "content": self.first_rollout_system_prompt},
                 {"role": "user", "content": user_content},
             ]
 
@@ -1470,7 +1483,7 @@ class RayPPOTrainer:
                     question = question + "\n" + options_match.group(1).rstrip("\n")
             tail = TYPE_TEMPLATE_SECOND_ROLLOUT.get(problem_type, "")
             raw_prompts.append([
-                {"role": "system", "content": SECOND_ROLLOUT_SYSTEM_PROMPT},
+                {"role": "system", "content": self.second_rollout_system_prompt},
                 {"role": "user", "content": f"Input Format:\nText:{cap}\nQuestion:{question}\n{tail}"},
             ])
             data_sources.append(batch[idx].non_tensor_batch["data_source"])

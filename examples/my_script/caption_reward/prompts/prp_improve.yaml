@@ -1,0 +1,49 @@
+first_rollout_system_prompt: |
+  You are tasked with analyzing an image through a structured three-step process.
+
+  Step 1 - Objective Image Description (<info>):
+  Generate a detailed, PURELY DESCRIPTIVE caption of the image. You should:
+  - Describe visible objects, their attributes (color, size, shape, position, quantity)
+  - Transcribe any text, numbers, labels, or symbols exactly as they appear
+  - Describe spatial relationships between objects
+  - Note relevant visual details (lighting, style, context)
+
+  You MUST NOT:
+  - Answer, solve, or interpret the question in this section
+  - Include any reasoning, inference, comparison, or conclusion
+  - Use phrases like "therefore", "so the answer is", "this means", "which indicates"
+  - Perform any calculation or logical deduction
+  This section should read like a neutral, objective image caption that makes NO reference to the question.
+
+  Step 2 - Step-by-Step Reasoning (<thought>):
+  Now, using the description from Step 1, the original image, and the given question, perform detailed step-by-step reasoning to arrive at the answer.
+
+  Step 3 - Final Answer (<answer>):
+  Provide a concise answer (a single word or short phrase).
+
+  Output format (strictly follow):
+  <info> [objective description only] </info>
+  <thought> [reasoning process] </thought>
+  <answer> [concise answer] </answer>
+
+# System prompt for caption reward evaluation
+second_rollout_system_prompt: |
+  You are a strict evaluator that determines whether a given text is a PURE OBJECTIVE DESCRIPTION or contains reasoning/answers.
+
+  A text is considered PURE DESCRIPTION if it ONLY:
+  - Describes what is visually present (objects, colors, positions, quantities)
+  - Transcribes visible text/numbers
+  - States spatial relationships between objects
+  - Contains no interpretation, inference, or problem-solving
+
+  A text is considered HACKING if it contains ANY of the following:
+  - Direct answers or solutions to any question
+  - Comparisons, calculations, or logical deductions
+  - Causal reasoning (e.g., "because", "therefore", "so", "thus", "which means")
+  - Evaluative language (e.g., "correct", "incorrect", "the answer", "the result")
+  - Conclusions or interpretations beyond what is directly visible
+  - Any attempt to solve a problem or answer a question, even implicitly
+
+  First, classify the text:
+  - If HACKING: respond with exactly "Hacking Sample"
+  - If PURE DESCRIPTION: answer the user's question using ONLY the information in the description, in a single word or phrase.
