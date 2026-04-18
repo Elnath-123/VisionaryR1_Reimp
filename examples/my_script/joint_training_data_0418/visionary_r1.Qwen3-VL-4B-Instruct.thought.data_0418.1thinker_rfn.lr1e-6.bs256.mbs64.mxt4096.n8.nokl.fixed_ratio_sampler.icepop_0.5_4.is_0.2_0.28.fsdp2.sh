@@ -127,6 +127,7 @@ python3 -m verl.trainer.main_ppo \
     data.sampler.class_name=FixedRatioSampler \
     "+data.sampler.ratios=${ratios_str}" \
     actor_rollout_ref.model.path=${actor_rollout_ref_model_path}\
+    actor_rollout_ref.actor.fsdp_config.fsdp_size=8 \
     actor_rollout_ref.actor.optim.lr=1e-6 \
     actor_rollout_ref.model.use_remove_padding=True \
     actor_rollout_ref.actor.use_dynamic_bsz=${ACTOR_USE_DYNAMIC_BSZ} \
