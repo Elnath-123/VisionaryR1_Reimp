@@ -132,21 +132,55 @@ def mean_relative_accuracy(pred, target, start=0.5, end=0.95, interval=0.05) -> 
 
 def compute_rouge_score(reference: str, hypothesis: str) -> float:
     gt_words = (reference or "").split()
-    if len(gt_words) == 1:
+    if len(gt_words) <= 1:
         return 1.0 if (hypothesis or "").strip().lower() == (reference or "").strip().lower() else 0.0
     scorer = rouge_scorer.RougeScorer(['rouge1', 'rouge2', 'rougeL'], use_stemmer=True)
     scores = scorer.score(reference or "", hypothesis or "")
     return (scores['rouge1'].fmeasure + scores['rouge2'].fmeasure + scores['rougeL'].fmeasure) / 3.0
 
-def _math_equivalent(gt: str, pred: str) -> bool:
+def _ensure_dollar_wrapped(s: str) -> str:
+    """Ensure the string is wrapped with $$...$$."""
+    s = s.strip()
+    if s.startswith("$$") and s.endswith("$$"):
+        return s
+    # Strip single $ if present before re-wrapping with $$
+    if s.startswith("$") and s.endswith("$"):
+        s = s[1:-1].strip()
+    return f"$${s}$$"
+
+
+def _math_equivalent(pred: str, gt: str) -> bool:
     """
-    Use math_verify to perform symbolic equivalence checking; if it fails (exceptions, etc.),
-    fall back to grade_answer.
+    Three-level math equivalence check:
+    1. math_verify (symbolic)  – with $$ wrapping
+    2. grade_answer            – with $$ wrapping
+    3. numeric comparison or exact match as fallback
     """
+    pred_wrapped = _ensure_dollar_wrapped(pred)
+    gt_wrapped = _ensure_dollar_wrapped(gt)
+
+    # Level 1: math_verify
     try:
-        return bool(math_verify(math_parse(gt), math_parse(pred)))
+        if math_verify(math_parse(gt_wrapped), math_parse(pred_wrapped)):
+            return True
     except Exception:
-        return grade_answer(pred, gt)
+        pass
+
+    # Level 2: grade_answer
+    try:
+        if grade_answer(pred_wrapped, gt_wrapped):
+            return True
+    except Exception:
+        pass
+
+    # Level 3: numeric comparison or exact match
+    pred_num = normalize_number(pred)
+    gt_num = normalize_number(gt)
+    if pred_num is not None and gt_num is not None:
+        if round(pred_num, 2) == round(gt_num, 2):
+            return True
+
+    return pred.strip().lower() == gt.strip().lower()
 
 
 def compute_accuracy_reward(ans: str, gt_ans: str, **kwargs) -> float:
@@ -180,15 +214,24 @@ def compute_accuracy_reward(ans: str, gt_ans: str, **kwargs) -> float:
         if ptype == "open-ended":
             return max(0.0, min(1.0, compute_rouge_score(gt, ans)))
 
+        if ptype == "order":
+            # Extract digit sequences, tolerating any separator (-, comma, space, etc.)
+            pred_seq = re.findall(r"\d+", ans)
+            gt_seq = re.findall(r"\d+", gt)
+            if not gt_seq:
+                return 0.0
+            return 1.0 if pred_seq == gt_seq else 0.0
+
         if ptype == "math":
-            return 1.0 if _math_equivalent(gt, ans) else 0.0
+            return 1.0 if _math_equivalent(ans, gt) else 0.0
         else:
-            if is_number(gt):
-                ans = extract_numbers(ans)
-                reward = 1.0 if ans == float(
-                    gt) else 0.0
+            # Fallback: numeric or exact match
+            gt_num = normalize_number(gt)
+            ans_num = normalize_number(ans)
+            if gt_num is not None and ans_num is not None:
+                reward = 1.0 if round(gt_num, 2) == round(ans_num, 2) else 0.0
             else:
-                reward = 1.0 if ans.lower() == gt.lower() else 0.0
+                reward = 1.0 if ans.strip().lower() == gt.strip().lower() else 0.0
     except Exception as e:
         print(
             f"Error in reward_fn for problem_type '{problem_type}': {e}")
