@@ -1,11 +1,17 @@
-"""Reward functions for the training pipeline.
+"""Reward functions for the two-rollout training pipeline.
 
-The model produces a response with <thought>/<answer> tags.
+The pipeline generates two rollouts per sample:
+  1. Main rollout  – the model produces a response with <info>/<thought>/<answer> tags.
+  2. Caption rollout – a second pass that answers a question derived from <info>.
 
-Final reward = accuracy_weight * acc + format_weight * fmt
+Final reward = accuracy_weight * acc + format_weight * fmt + caption_weight * cap
 
 The ``compute_score`` function is the custom_reward_function entry point consumed
-by ``NaiveRewardManager``.
+by ``NaiveRewardManager``.  It expects ``extra_info["caption_response"]`` to be
+the decoded text of the second rollout response, injected by the training loop
+(before balance_batch) after the second generation completes.
+``compute_caption_reward`` is called here so that all scoring logic lives in
+this file rather than in the trainer.
 """
 
 import re
@@ -57,9 +63,9 @@ def extract_numbers(answer):
 
 
 def compute_format_reward(response_str: str) -> float:
-    """Return 1.0 if the response strictly follows <thought>…<answer>… format."""
+    """Return 1.0 if the response strictly follows <info>…<thought>…<answer>… format."""
     pattern = re.compile(
-        r"<thought>.*?</thought>\s*<answer>.*?</answer>",
+        r"<info>.*?</info>\s*<thought>.*?</thought>\s*<answer>.*?</answer>",
         re.DOTALL,
     )
     return 1.0 if re.fullmatch(pattern, response_str) else 0.0
@@ -126,21 +132,55 @@ def mean_relative_accuracy(pred, target, start=0.5, end=0.95, interval=0.05) -> 
 
 def compute_rouge_score(reference: str, hypothesis: str) -> float:
     gt_words = (reference or "").split()
-    if len(gt_words) == 1:
+    if len(gt_words) <= 1:
         return 1.0 if (hypothesis or "").strip().lower() == (reference or "").strip().lower() else 0.0
     scorer = rouge_scorer.RougeScorer(['rouge1', 'rouge2', 'rougeL'], use_stemmer=True)
     scores = scorer.score(reference or "", hypothesis or "")
     return (scores['rouge1'].fmeasure + scores['rouge2'].fmeasure + scores['rougeL'].fmeasure) / 3.0
 
-def _math_equivalent(gt: str, pred: str) -> bool:
+def _ensure_dollar_wrapped(s: str) -> str:
+    """Ensure the string is wrapped with $$...$$."""
+    s = s.strip()
+    if s.startswith("$$") and s.endswith("$$"):
+        return s
+    # Strip single $ if present before re-wrapping with $$
+    if s.startswith("$") and s.endswith("$"):
+        s = s[1:-1].strip()
+    return f"$${s}$$"
+
+
+def _math_equivalent(pred: str, gt: str) -> bool:
     """
-    Use math_verify to perform symbolic equivalence checking; if it fails (exceptions, etc.),
-    fall back to grade_answer.
+    Three-level math equivalence check:
+    1. math_verify (symbolic)  – with $$ wrapping
+    2. grade_answer            – with $$ wrapping
+    3. numeric comparison or exact match as fallback
     """
+    pred_wrapped = _ensure_dollar_wrapped(pred)
+    gt_wrapped = _ensure_dollar_wrapped(gt)
+
+    # Level 1: math_verify
     try:
-        return bool(math_verify(math_parse(gt), math_parse(pred)))
+        if math_verify(math_parse(gt_wrapped), math_parse(pred_wrapped)):
+            return True
     except Exception:
-        return grade_answer(pred, gt)
+        pass
+
+    # Level 2: grade_answer
+    try:
+        if grade_answer(pred_wrapped, gt_wrapped):
+            return True
+    except Exception:
+        pass
+
+    # Level 3: numeric comparison or exact match
+    pred_num = normalize_number(pred)
+    gt_num = normalize_number(gt)
+    if pred_num is not None and gt_num is not None:
+        if round(pred_num, 2) == round(gt_num, 2):
+            return True
+
+    return pred.strip().lower() == gt.strip().lower()
 
 
 def compute_accuracy_reward(ans: str, gt_ans: str, **kwargs) -> float:
@@ -174,15 +214,24 @@ def compute_accuracy_reward(ans: str, gt_ans: str, **kwargs) -> float:
         if ptype == "open-ended":
             return max(0.0, min(1.0, compute_rouge_score(gt, ans)))
 
+        if ptype == "order":
+            # Extract digit sequences, tolerating any separator (-, comma, space, etc.)
+            pred_seq = re.findall(r"\d+", ans)
+            gt_seq = re.findall(r"\d+", gt)
+            if not gt_seq:
+                return 0.0
+            return 1.0 if pred_seq == gt_seq else 0.0
+
         if ptype == "math":
-            return 1.0 if _math_equivalent(gt, ans) else 0.0
+            return 1.0 if _math_equivalent(ans, gt) else 0.0
         else:
-            if is_number(gt):
-                ans = extract_numbers(ans)
-                reward = 1.0 if ans == float(
-                    gt) else 0.0
+            # Fallback: numeric or exact match
+            gt_num = normalize_number(gt)
+            ans_num = normalize_number(ans)
+            if gt_num is not None and ans_num is not None:
+                reward = 1.0 if round(gt_num, 2) == round(ans_num, 2) else 0.0
             else:
-                reward = 1.0 if ans.lower() == gt.lower() else 0.0
+                reward = 1.0 if ans.strip().lower() == gt.strip().lower() else 0.0
     except Exception as e:
         print(
             f"Error in reward_fn for problem_type '{problem_type}': {e}")
@@ -212,20 +261,27 @@ def compute_score(
     extra_info: dict | None = None,
     accuracy_weight: float = 1.0,
     format_weight: float = 1.0,
+    caption_weight: float = 0.1,
     **kwargs,
 ) -> dict:
-    """Compute the reward for a single sample based on accuracy and format.
+    """Compute the combined two-rollout reward for a single sample.
 
     Args:
         data_source: Dataset identifier (unused here, kept for interface compat).
-        solution_str: Decoded response string from the rollout, may contain format.
+        solution_str: Decoded response string from the main rollout, may contain format.
         ground_truth: Ground-truth answer string without format<answer></answer>.
-        extra_info: Per-sample side-channel dict.
+        extra_info: Per-sample side-channel dict.  Must contain
+            ``"caption_response"`` (str) – the decoded text of the second
+            rollout response, injected by the training loop before balance_batch.
+            Samples with no valid ``<info>`` tag will have an empty string,
+            which yields caption_reward = 0.0.
         accuracy_weight: Weight for the accuracy component.
         format_weight: Weight for the format component.
+        caption_weight: Weight for the caption component.
 
     Returns:
-        dict with keys ``score``, ``accuracy_reward``, ``format_reward``.
+        dict with keys ``score``, ``accuracy_reward``, ``format_reward``,
+        ``caption_reward``.
     """
 
     extracted_solution = extract_answer(solution_str)
@@ -234,13 +290,17 @@ def compute_score(
     acc = compute_accuracy_reward(extracted_solution, extracted_gt, problem_type=problem_type, **kwargs)
     fmt = compute_format_reward(solution_str)
 
-    score = accuracy_weight * acc + format_weight * fmt
+    caption_response = (extra_info or {}).get("caption_response", "")
+    cap = compute_accuracy_reward(caption_response, extracted_gt, problem_type=problem_type, **kwargs) if caption_response else 0.0
+
+    score = accuracy_weight * acc + format_weight * fmt + caption_weight * cap
 
     return {
         "score": score,
         "acc": acc,
         "accuracy_reward": acc,
         "format_reward": fmt,
+        "caption_reward": cap,
     }
 
 if __name__ == "__main__":
