@@ -95,7 +95,7 @@ IS_CLIP_HIGH=0.28
 
 FSDP_BACKEND=fsdp2
 
-MAX_PROMPT_LENGTH=18000
+MAX_PROMPT_LENGTH=10000
 MAX_RESPONSE_LENGTH=4096
 #for vllm inference
 MAX_NUM_SEQS=16
@@ -109,7 +109,7 @@ ACTOR_USE_DYNAMIC_BSZ=True
 ROLLOUT_USE_DYNAMIC_BSZ=True
 
 # 这个val files没有用，只是占个位，在训练中不会执行任何test
-val_files=${RQHOME}/datasets/geo3k/data_processed_wo_instruction_prompt/test.parquet
+val_files=${RQHOME}/datasets/filtered_easy_data_visionary_r1_with_unique_id_0418/ScienceQA_data_processed_train_filtered.parquet
 
 python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=grpo \
