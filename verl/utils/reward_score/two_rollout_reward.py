@@ -65,7 +65,7 @@ def extract_numbers(answer):
 def compute_format_reward(response_str: str) -> float:
     """Return 1.0 if the response strictly follows <info>…<thought>…<answer>… format."""
     pattern = re.compile(
-        r"<info>.*?</info>\s*<thought>.*?</thought>\s*<answer>.*?</answer>",
+        r"<thought>.*?</thought>\s*<answer>.*?</answer>",
         re.DOTALL,
     )
     return 1.0 if re.fullmatch(pattern, response_str) else 0.0

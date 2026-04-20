@@ -80,7 +80,7 @@ fixed_ratio_sampler_path=${RQHOME}/repos/verl/verl/utils/dataset/fixed_ratio_sam
 TRAIN_BS=256
 MINI_TRAIN_BS=64
 TP_SIZE=1
-NNODES=2
+NNODES=4
 N_GPUS=8
 ROLLOUT_N=8
 
