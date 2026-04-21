@@ -194,6 +194,9 @@ class ActorRolloutRefWorker(Worker, DistProfilerExtension):
         self._is_actor = self.role in ["actor", "actor_rollout", "actor_rollout_ref"]
         self._is_rollout = self.role in ["rollout", "actor_rollout", "actor_rollout_ref"]
         self._is_ref = self.role in ["ref", "actor_rollout_ref"]
+
+        # Phase 1 optimization: cache multi_modal_inputs on worker to avoid redundant Ray transfers
+        self._cached_mm_inputs = None
         self.use_orig_params = self.config.actor.fsdp_config.get("use_orig_params", False)
 
         # TODO(haibin.lin):
@@ -905,7 +908,22 @@ class ActorRolloutRefWorker(Worker, DistProfilerExtension):
     @register(dispatch_mode=make_nd_compute_dataproto_dispatch_fn(mesh_name="actor"))
     @DistProfiler.annotate(color="red", role="actor_update")
     def update_actor(self, data: DataProto):
+        import time as _time
+        _debug_rank = torch.distributed.get_rank()
+        if _debug_rank == 0:
+            _t_worker_entry = _time.time()
+            _data_batch_size = data.batch['input_ids'].shape[0] if 'input_ids' in data.batch.keys() else -1
+            print(f"[DEBUG fsdp_worker update_actor] worker ENTERED, batch_size={_data_batch_size}")
         assert self._is_actor
+
+        # Phase 1: restore cached multi_modal_inputs (stripped by driver to save 38GB transfer)
+        if self._cached_mm_inputs is not None:
+            if data.non_tensor_batch is None:
+                data.non_tensor_batch = {}
+            if 'multi_modal_inputs' not in data.non_tensor_batch:
+                data.non_tensor_batch['multi_modal_inputs'] = self._cached_mm_inputs
+            self._cached_mm_inputs = None  # release after use
+
         if self._is_offload_param:
             load_fsdp_model_to_gpu(self.actor_module_fsdp)
         if self._is_offload_optimizer:
@@ -942,6 +960,10 @@ class ActorRolloutRefWorker(Worker, DistProfilerExtension):
         if self._is_offload_optimizer:
             offload_fsdp_optimizer(optimizer=self.actor_optimizer)
             log_gpu_memory_usage("After offload actor optimizer during update_actor", logger=logger)
+
+        if _debug_rank == 0:
+            _t_worker_exit = _time.time()
+            print(f"[DEBUG fsdp_worker update_actor] worker DONE, total_worker_time={_t_worker_exit - _t_worker_entry:.4f}s")
 
         return output
 
@@ -998,9 +1020,38 @@ class ActorRolloutRefWorker(Worker, DistProfilerExtension):
     @register(dispatch_mode=make_nd_compute_dataproto_dispatch_fn(mesh_name="actor"))
     @DistProfiler.annotate(color="blue", role="actor_compute_log_prob")
     def compute_log_prob(self, data: DataProto):
+        import time as _time
+        _debug_rank = torch.distributed.get_rank()
+        if _debug_rank == 0:
+            _t_worker_entry = _time.time()
+            _data_batch_size = data.batch['input_ids'].shape[0] if 'input_ids' in data.batch.keys() else -1
+            print(f"[DEBUG fsdp_worker compute_log_prob] worker ENTERED, batch_size={_data_batch_size}")
         # when is_lora is True, we use the actor without lora applied to calculate the log_prob
         # which is mostly used for ref log_prob calculation
         assert self._is_actor
+
+        # Phase 2: restore mm_inputs from deduplicated ObjectRef (transferred via meta_info)
+        if '_mm_inputs_ref' in data.meta_info and (
+            not data.non_tensor_batch or 'multi_modal_inputs' not in data.non_tensor_batch
+        ):
+            import ray
+            import numpy as np
+            mm_ref = data.meta_info.pop('_mm_inputs_ref')
+            unique_mm = ray.get(mm_ref)
+            uids = data.non_tensor_batch['uid']
+            # Reconstruct local mm_inputs from deduplicated dict using uids
+            mm_inputs_local = np.empty(len(uids), dtype=object)
+            for i, uid in enumerate(uids):
+                mm_inputs_local[i] = unique_mm[str(uid)]
+            if data.non_tensor_batch is None:
+                data.non_tensor_batch = {}
+            data.non_tensor_batch['multi_modal_inputs'] = mm_inputs_local
+            del unique_mm
+
+        # Phase 1: cache multi_modal_inputs for reuse in update_actor (avoid re-transfer)
+        if data.non_tensor_batch and 'multi_modal_inputs' in data.non_tensor_batch:
+            self._cached_mm_inputs = data.non_tensor_batch['multi_modal_inputs']
+
         if self._is_offload_param:
             load_fsdp_model_to_gpu(self.actor_module_fsdp)
 
@@ -1037,6 +1088,10 @@ class ActorRolloutRefWorker(Worker, DistProfilerExtension):
         if self._is_offload_param:
             offload_fsdp_model_to_cpu(self.actor_module_fsdp)
             log_gpu_memory_usage("After offload actor model during compute_log_prob", logger=logger)
+
+        if _debug_rank == 0:
+            _t_worker_exit = _time.time()
+            print(f"[DEBUG fsdp_worker compute_log_prob] worker DONE, total_worker_time={_t_worker_exit - _t_worker_entry:.4f}s")
 
         return output
 

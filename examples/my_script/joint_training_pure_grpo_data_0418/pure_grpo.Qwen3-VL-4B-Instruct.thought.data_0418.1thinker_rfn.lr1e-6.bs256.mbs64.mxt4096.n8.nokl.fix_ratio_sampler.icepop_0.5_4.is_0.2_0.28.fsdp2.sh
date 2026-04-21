@@ -80,7 +80,7 @@ fixed_ratio_sampler_path=${RQHOME}/repos/verl/verl/utils/dataset/fixed_ratio_sam
 TRAIN_BS=256
 MINI_TRAIN_BS=64
 TP_SIZE=1
-NNODES=4
+NNODES=2
 N_GPUS=8
 ROLLOUT_N=8
 
@@ -110,6 +110,8 @@ ROLLOUT_USE_DYNAMIC_BSZ=True
 
 # 这个val files没有用，只是占个位，在训练中不会执行任何test
 val_files=${RQHOME}/datasets/filtered_easy_data_visionary_r1_with_unique_id_0418/ScienceQA_data_processed_train_filtered.parquet
+
+export VERL_DATAPROTO_SERIALIZATION_METHOD=numpy
 
 python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=grpo \

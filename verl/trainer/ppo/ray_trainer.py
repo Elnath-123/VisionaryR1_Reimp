@@ -21,6 +21,7 @@ This trainer supports model-agonistic model initialization with huggingface
 import json
 import os
 import re
+import time
 import uuid
 from collections import defaultdict
 from copy import deepcopy
@@ -1225,7 +1226,43 @@ class RayPPOTrainer:
             old_log_prob = tu.get_tensordict({"old_log_probs": log_probs.float(), "entropys": entropy.float()})
             old_log_prob = DataProto.from_tensordict(old_log_prob)
         else:
+            import ray
+            _t0 = time.time()
+            _batch_size = batch.batch['input_ids'].shape[0] if 'input_ids' in batch.batch.keys() else -1
+            _batch_seqlen = batch.batch['input_ids'].shape[1] if 'input_ids' in batch.batch.keys() else -1
+            _tensor_bytes = sum(t.nelement() * t.element_size() for t in batch.batch.values()) if batch.batch is not None else 0
+
+            # Phase 2: deduplicate mm_inputs by uid and transfer via single ObjectRef
+            _stripped_keys_olp = []
+            if batch.non_tensor_batch and 'multi_modal_inputs' in batch.non_tensor_batch:
+                uids = batch.non_tensor_batch['uid']
+                mm_inputs = batch.non_tensor_batch['multi_modal_inputs']
+                # Build deduplicated dict (256 unique entries instead of 2048 repeated)
+                unique_mm = {}
+                for i, uid in enumerate(uids):
+                    uid_key = str(uid)
+                    if uid_key not in unique_mm:
+                        unique_mm[uid_key] = mm_inputs[i]
+                _dedup_t0 = time.time()
+                mm_ref = ray.put(unique_mm)
+                _dedup_t1 = time.time()
+                batch.meta_info['_mm_inputs_ref'] = mm_ref
+                del batch.non_tensor_batch['multi_modal_inputs']
+                _stripped_keys_olp.append('multi_modal_inputs')
+                print(f"[OPT _compute_old_log_prob] dedup mm_inputs: {len(unique_mm)} unique entries, "
+                      f"ray.put took {_dedup_t1 - _dedup_t0:.4f}s")
+                del unique_mm
+
+            # Also strip raw_prompt (not needed for compute_log_prob)
+            if batch.non_tensor_batch and 'raw_prompt' in batch.non_tensor_batch:
+                del batch.non_tensor_batch['raw_prompt']
+                _stripped_keys_olp.append('raw_prompt')
+
+            print(f"[DEBUG _compute_old_log_prob] BEFORE dispatch: batch_size={_batch_size}, seqlen={_batch_seqlen}, "
+                  f"tensor_data~{_tensor_bytes / 1024 / 1024:.1f}MB, stripped={_stripped_keys_olp}")
             old_log_prob = self.actor_rollout_wg.compute_log_prob(batch)
+            _t1 = time.time()
+            print(f"[DEBUG _compute_old_log_prob] RPC call (dispatch+compute+collect) took {_t1 - _t0:.4f}s")
             old_log_prob_mfu = 0
         return old_log_prob, old_log_prob_mfu
 
@@ -1262,7 +1299,32 @@ class RayPPOTrainer:
             actor_output["perf/mfu/actor"] = actor_output.pop("actor/mfu")
             actor_output = DataProto.from_single_dict(data={}, meta_info={"metrics": actor_output})
         else:
+            _t0 = time.time()
+            _batch_size = batch.batch['input_ids'].shape[0] if 'input_ids' in batch.batch.keys() else -1
+            _tensor_bytes = sum(t.nelement() * t.element_size() for t in batch.batch.values()) if batch.batch is not None else 0
+
+            # Phase 1: strip large non-tensor fields before dispatch (workers restore from cache)
+            _stripped_keys = []
+            if batch.non_tensor_batch:
+                for key in ['multi_modal_inputs', 'raw_prompt']:
+                    if key in batch.non_tensor_batch:
+                        _stripped_keys.append(key)
+                for key in _stripped_keys:
+                    del batch.non_tensor_batch[key]
+
+            _ntensor_bytes = 0
+            if batch.non_tensor_batch:
+                for k, v in batch.non_tensor_batch.items():
+                    if hasattr(v, 'nbytes'):
+                        _ntensor_bytes += v.nbytes
+                    elif isinstance(v, list):
+                        _ntensor_bytes += len(v) * 100
+            print(f"[DEBUG _update_actor] BEFORE dispatch: batch_size={_batch_size}, "
+                  f"tensor_data~{_tensor_bytes / 1024 / 1024:.1f}MB, non_tensor_data~{_ntensor_bytes / 1024 / 1024:.1f}MB, "
+                  f"stripped={_stripped_keys}")
             actor_output = self.actor_rollout_wg.update_actor(batch)
+            _t1 = time.time()
+            print(f"[DEBUG _update_actor] RPC call (dispatch+compute+collect) took {_t1 - _t0:.4f}s")
         return actor_output
 
     def _update_critic(self, batch: DataProto) -> DataProto:
