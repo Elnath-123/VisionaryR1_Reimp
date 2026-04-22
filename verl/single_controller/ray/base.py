@@ -46,31 +46,18 @@ def get_random_string(length: int) -> str:
 def func_generator(self, method_name, dispatch_fn, collect_fn, execute_fn, blocking):
     class Functor:
         def __call__(this, *args, **kwargs):
-            import time as _time
-            _t_dispatch_start = _time.time()
             args, kwargs = dispatch_fn(self, *args, **kwargs)
-            _t_dispatch_end = _time.time()
             padding_count = kwargs.pop(_padding_size_key, 0)
-            _t_execute_start = _time.time()
             output = execute_fn(method_name, *args, **kwargs)
-            _t_execute_end = _time.time()
             if blocking:
-                _t_rayget_start = _time.time()
                 output = ray.get(output)
-                _t_rayget_end = _time.time()
-            _t_collect_start = _time.time()
             output = collect_fn(self, output)
-            _t_collect_end = _time.time()
             if padding_count > 0:
                 if isinstance(output, DataProto):
                     indices = [i for i in range(len(output))][:-padding_count]
                     output = output.select_idxs(indices)
                 elif isinstance(output, list):
                     output = output[:-padding_count]
-            print(f"[DEBUG func_generator '{method_name}'] dispatch={_t_dispatch_end - _t_dispatch_start:.4f}s, "
-                  f"execute_submit={_t_execute_end - _t_execute_start:.4f}s, "
-                  f"ray.get={_t_rayget_end - _t_rayget_start:.4f}s, "
-                  f"collect={_t_collect_end - _t_collect_start:.4f}s")
             return output
 
     # use class type to pass the method_name to get a better observability

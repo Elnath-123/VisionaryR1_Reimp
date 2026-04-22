@@ -224,7 +224,6 @@ def collect_dp_compute_data_proto(worker_group, output):
 
 def dispatch_nd_compute(dp_rank_mapping: list[int], dp_size, worker_group, *args, **kwargs):
     import os
-    import time as _time
 
     from verl.single_controller.base.worker_group import WorkerGroup
     from verl.utils.ray_utils import parallel_put
@@ -233,12 +232,8 @@ def dispatch_nd_compute(dp_rank_mapping: list[int], dp_size, worker_group, *args
 
     max_workers = max(1, min(len(args[0]), os.cpu_count()))
 
-    _t_put_start = _time.time()
     args = [parallel_put(arg, max_workers=max_workers) for arg in args]
     kwargs = {k: parallel_put(v, max_workers=max_workers) for k, v in kwargs.items()}
-    _t_put_end = _time.time()
-    print(f"[DEBUG dispatch_nd_compute] parallel_put (serialize+upload): {_t_put_end - _t_put_start:.4f}s, "
-          f"dp_size={dp_size}, world_size={worker_group.world_size}")
 
     all_args = []
     for arg in args:

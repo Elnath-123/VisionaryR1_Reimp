@@ -19,7 +19,6 @@ Single Process Actor
 
 import logging
 import os
-import time
 
 import torch
 from torch import nn
@@ -117,13 +116,6 @@ class DataParallelPPOActor(BasePPOActor):
                 position_ids = position_ids.transpose(0, 1)  # (bsz, 4, seqlen) -> (4, bsz, seqlen)
 
             if self.use_remove_padding:
-                _debug_rank = torch.distributed.get_rank()
-                _debug_is_rank0 = (_debug_rank == 0)
-
-                if _debug_is_rank0:
-                    torch.cuda.synchronize()
-                    _t_unpad_start = time.time()
-
                 input_ids_rmpad, indices, cu_seqlens, *_ = unpad_input(
                     input_ids.unsqueeze(-1), attention_mask
                 )  # input_ids_rmpad (total_nnz, ...)
@@ -197,22 +189,11 @@ class DataParallelPPOActor(BasePPOActor):
 
                 input_ids_rmpad_rolled = input_ids_rmpad_rolled.squeeze(0)  # ((total_nnz / sp) + pad)
 
-                if _debug_is_rank0:
-                    torch.cuda.synchronize()
-                    _t_unpad_end = time.time()
-                    _total_nnz = input_ids_rmpad.shape[-1]
-                    print(f"[DEBUG _forward_micro_batch] unpad+prep: {_t_unpad_end - _t_unpad_start:.4f}s, "
-                          f"batch_size={batch_size}, seqlen={seqlen}, total_nnz={_total_nnz}")
-
                 # only pass input_ids and position_ids to enable flash_attn_varlen
                 extra_args = {}
                 if self.use_fused_kernels:
                     extra_args["temperature"] = temperature
                     extra_args["return_dict"] = True
-
-                if _debug_is_rank0:
-                    torch.cuda.synchronize()
-                    _t_fwd_start = time.time()
 
                 output = self.actor_module(
                     input_ids=input_ids_rmpad,
@@ -222,14 +203,6 @@ class DataParallelPPOActor(BasePPOActor):
                     use_cache=False,
                     **extra_args,
                 )  # prevent model thinks we are generating
-
-                if _debug_is_rank0:
-                    torch.cuda.synchronize()
-                    _t_fwd_end = time.time()
-                    print(f"[DEBUG _forward_micro_batch] model_forward: {_t_fwd_end - _t_fwd_start:.4f}s")
-
-                if _debug_is_rank0:
-                    _t_logprob_start = time.time()
 
                 if self.use_fused_kernels:
                     log_probs = output.log_probs.squeeze(0)  # (total_nnz,)
@@ -258,11 +231,6 @@ class DataParallelPPOActor(BasePPOActor):
                                 self.compute_entropy_from_logits, logits_rmpad
                             )
 
-                if _debug_is_rank0:
-                    torch.cuda.synchronize()
-                    _t_logprob_end = time.time()
-                    print(f"[DEBUG _forward_micro_batch] logprobs+entropy: {_t_logprob_end - _t_logprob_start:.4f}s")
-
                 # gather log_prob if sp > 1
                 if self.use_ulysses_sp:
                     # gather and unpad for the ulysses sp
@@ -285,9 +253,6 @@ class DataParallelPPOActor(BasePPOActor):
                     if calculate_entropy:
                         entropy_rmpad = entropy_rmpad[:0]
 
-                if _debug_is_rank0:
-                    _t_pad_start = time.time()
-
                 # pad back to (bsz, seqlen)
                 if calculate_entropy:
                     full_entropy = pad_input(
@@ -302,11 +267,6 @@ class DataParallelPPOActor(BasePPOActor):
                     batch=batch_size,
                     seqlen=seqlen,
                 )
-
-                if _debug_is_rank0:
-                    torch.cuda.synchronize()
-                    _t_pad_end = time.time()
-                    print(f"[DEBUG _forward_micro_batch] pad_back: {_t_pad_end - _t_pad_start:.4f}s")
 
                 # only return response part:
                 if calculate_entropy:
@@ -393,8 +353,6 @@ class DataParallelPPOActor(BasePPOActor):
         """
         # set to eval
         self.actor_module.eval()
-        _debug_rank = torch.distributed.get_rank()
-        _debug_is_rank0 = (_debug_rank == 0)
 
         micro_batch_size = data.meta_info["micro_batch_size"]
         temperature = data.meta_info["temperature"]  # temperature must be in the data.meta_info to avoid silent error
@@ -405,66 +363,24 @@ class DataParallelPPOActor(BasePPOActor):
 
         data = data.select(batch_keys=select_keys, non_tensor_batch_keys=non_tensor_select_keys)
 
-        if _debug_is_rank0:
-            torch.cuda.synchronize()
-            _t_split_start = time.time()
-
         if use_dynamic_bsz:
             max_token_len = data.meta_info["max_token_len"] * self.ulysses_sequence_parallel_size
             micro_batches, batch_idx_list = prepare_dynamic_batch(data, max_token_len=max_token_len)
         else:
             micro_batches = data.split(micro_batch_size)
 
-        if _debug_is_rank0:
-            _t_split_end = time.time()
-            _total_samples = sum(mb.batch['input_ids'].shape[0] for mb in micro_batches)
-            print(f"[DEBUG compute_log_prob] data_split: {_t_split_end - _t_split_start:.4f}s, "
-                  f"num_micro_batches={len(micro_batches)}, total_samples={_total_samples}")
-
         log_probs_lst = []
         entropy_lst = []
-        _debug_to_device_total = 0.0
-        _debug_forward_total = 0.0
-        for _mb_idx, micro_batch in enumerate(micro_batches):
-            if _debug_is_rank0:
-                torch.cuda.synchronize()
-                _t_to_start = time.time()
-
+        for micro_batch in micro_batches:
             micro_batch = micro_batch.to(get_device_id())
-
-            if _debug_is_rank0:
-                torch.cuda.synchronize()
-                _t_to_end = time.time()
-                _debug_to_device_total += _t_to_end - _t_to_start
-
             model_inputs = {**micro_batch.batch, **micro_batch.non_tensor_batch}
-
-            if _debug_is_rank0:
-                torch.cuda.synchronize()
-                _t_fwd_start = time.time()
-
             with torch.no_grad():
                 entropy, log_probs = self._forward_micro_batch(
                     model_inputs, temperature=temperature, calculate_entropy=calculate_entropy
                 )
-
-            if _debug_is_rank0:
-                torch.cuda.synchronize()
-                _t_fwd_end = time.time()
-                _debug_forward_total += _t_fwd_end - _t_fwd_start
-                _mb_shape = micro_batch.batch['input_ids'].shape
-                _mb_tokens = micro_batch.batch['attention_mask'].sum().item()
-                print(f"[DEBUG compute_log_prob] micro_batch {_mb_idx}: "
-                      f"to_device={_t_to_end - _t_to_start:.4f}s, forward={_t_fwd_end - _t_fwd_start:.4f}s, "
-                      f"shape={list(_mb_shape)}, valid_tokens={_mb_tokens:.0f}")
-
             log_probs_lst.append(log_probs)
             if calculate_entropy:
                 entropy_lst.append(entropy)
-
-        if _debug_is_rank0:
-            torch.cuda.synchronize()
-            _t_concat_start = time.time()
 
         log_probs = torch.concat(log_probs_lst, dim=0)
         entropys = None
@@ -476,24 +392,12 @@ class DataParallelPPOActor(BasePPOActor):
             if calculate_entropy:
                 entropys = restore_dynamic_batch(entropys, batch_idx_list)
 
-        if _debug_is_rank0:
-            torch.cuda.synchronize()
-            _t_concat_end = time.time()
-            print(f"[DEBUG compute_log_prob] SUMMARY: to_device_total={_debug_to_device_total:.4f}s, "
-                  f"forward_total={_debug_forward_total:.4f}s, concat+restore={_t_concat_end - _t_concat_start:.4f}s")
-
         return log_probs, entropys
 
     @GPUMemoryLogger(role="dp actor", logger=logger)
     def update_policy(self, data: DataProto):
         # make sure we are in training mode
         self.actor_module.train()
-        _debug_rank = torch.distributed.get_rank()
-        _debug_is_rank0 = (_debug_rank == 0)
-
-        if _debug_is_rank0:
-            torch.cuda.synchronize()
-            _t_update_start = time.time()
 
         temperature = data.meta_info["temperature"]  # temperature must be in the data.meta_info to avoid silent error
 
@@ -527,20 +431,12 @@ class DataParallelPPOActor(BasePPOActor):
 
         on_policy = len(mini_batches) == 1 and self.config.ppo_epochs == 1
 
-        if _debug_is_rank0:
-            print(f"[DEBUG update_policy] num_mini_batches={len(mini_batches)}, "
-                  f"ppo_epochs={self.config.ppo_epochs}, on_policy={on_policy}")
-
         metrics = {
             "actor/pg_loss": 0.0,
             "actor/kl_loss": 0.0,
         }
-        for _epoch_idx in range(self.config.ppo_epochs):
+        for _ in range(self.config.ppo_epochs):
             for batch_idx, mini_batch in enumerate(mini_batches):
-                if _debug_is_rank0:
-                    torch.cuda.synchronize()
-                    _t_minibatch_start = time.time()
-
                 if self.config.use_dynamic_bsz:
                     max_token_len = self.config.ppo_max_token_len_per_gpu * self.ulysses_sequence_parallel_size
                     micro_batches, _ = prepare_dynamic_batch(mini_batch, max_token_len=max_token_len)
@@ -550,29 +446,10 @@ class DataParallelPPOActor(BasePPOActor):
                     )
                     micro_batches = mini_batch.split(self.config.ppo_micro_batch_size_per_gpu)
 
-                if _debug_is_rank0:
-                    print(f"[DEBUG update_policy] epoch={_epoch_idx}, mini_batch={batch_idx}, "
-                          f"num_micro_batches={len(micro_batches)}")
-
                 self.actor_optimizer.zero_grad()
 
-                _debug_fwd_total = 0.0
-                _debug_bwd_total = 0.0
-                _debug_loss_compute_total = 0.0
-                _debug_to_device_total = 0.0
-
-                for _ub_idx, micro_batch in enumerate(micro_batches):
-                    if _debug_is_rank0:
-                        torch.cuda.synchronize()
-                        _t_to_start = time.time()
-
+                for micro_batch in micro_batches:
                     micro_batch = micro_batch.to(get_device_id())
-
-                    if _debug_is_rank0:
-                        torch.cuda.synchronize()
-                        _t_to_end = time.time()
-                        _debug_to_device_total += _t_to_end - _t_to_start
-
                     micro_batch_metrics = {}
                     model_inputs = {**micro_batch.batch, **micro_batch.non_tensor_batch}
                     response_mask = model_inputs["response_mask"]
@@ -589,19 +466,10 @@ class DataParallelPPOActor(BasePPOActor):
                     else:
                         loss_scale_factor = 1 / self.gradient_accumulation
 
-                    if _debug_is_rank0:
-                        torch.cuda.synchronize()
-                        _t_fwd_start = time.time()
-
                     # all return: (bsz, response_length)
                     entropy, log_prob = self._forward_micro_batch(
                         model_inputs, temperature=temperature, calculate_entropy=calculate_entropy
                     )
-
-                    if _debug_is_rank0:
-                        torch.cuda.synchronize()
-                        _t_fwd_end = time.time()
-                        _debug_fwd_total += _t_fwd_end - _t_fwd_start
 
                     # for fully_async_policy recipe
                     if hasattr(self.config, "use_rollout_log_probs") and self.config.use_rollout_log_probs:
@@ -611,9 +479,6 @@ class DataParallelPPOActor(BasePPOActor):
                             old_log_prob = log_prob.detach()
                         else:
                             old_log_prob = model_inputs["old_log_probs"]
-
-                    if _debug_is_rank0:
-                        _t_loss_start = time.time()
 
                     loss_mode = self.config.policy_loss.get("loss_mode", "vanilla")
                     # vanilla -> verl.trainer.ppo.core_algos.compute_policy_loss_vanilla
@@ -676,62 +541,16 @@ class DataParallelPPOActor(BasePPOActor):
                         loss = policy_loss * loss_scale_factor
                     else:
                         loss = policy_loss * loss_scale_factor
-
-                    if _debug_is_rank0:
-                        torch.cuda.synchronize()
-                        _t_loss_end = time.time()
-                        _debug_loss_compute_total += _t_loss_end - _t_loss_start
-
-                    if _debug_is_rank0:
-                        torch.cuda.synchronize()
-                        _t_bwd_start = time.time()
-
                     if self.scaler is not None:
                         self.scaler.scale(loss).backward()
                     else:
                         loss.backward()
 
-                    if _debug_is_rank0:
-                        torch.cuda.synchronize()
-                        _t_bwd_end = time.time()
-                        _debug_bwd_total += _t_bwd_end - _t_bwd_start
-                        _ub_shape = micro_batch.batch['input_ids'].shape
-                        _ub_tokens = micro_batch.batch['attention_mask'].sum().item()
-                        print(f"[DEBUG update_policy] epoch={_epoch_idx}, mini_batch={batch_idx}, "
-                              f"micro_batch={_ub_idx}: to_device={_t_to_end - _t_to_start:.4f}s, "
-                              f"forward={_t_fwd_end - _t_fwd_start:.4f}s, "
-                              f"loss_compute={_t_loss_end - _t_loss_start:.4f}s, "
-                              f"backward={_t_bwd_end - _t_bwd_start:.4f}s, "
-                              f"shape={list(_ub_shape)}, valid_tokens={_ub_tokens:.0f}")
-
                     metrics["actor/pg_loss"] += pg_loss.detach().item() * loss_scale_factor
                     append_to_dict(metrics, micro_batch_metrics)
 
-                if _debug_is_rank0:
-                    torch.cuda.synchronize()
-                    _t_opt_start = time.time()
-
                 grad_norm = self._optimizer_step()
-
-                if _debug_is_rank0:
-                    torch.cuda.synchronize()
-                    _t_opt_end = time.time()
-                    _t_minibatch_end = time.time()
-                    print(f"[DEBUG update_policy] epoch={_epoch_idx}, mini_batch={batch_idx} SUMMARY: "
-                          f"to_device_total={_debug_to_device_total:.4f}s, "
-                          f"forward_total={_debug_fwd_total:.4f}s, "
-                          f"loss_compute_total={_debug_loss_compute_total:.4f}s, "
-                          f"backward_total={_debug_bwd_total:.4f}s, "
-                          f"optimizer_step={_t_opt_end - _t_opt_start:.4f}s, "
-                          f"mini_batch_total={_t_minibatch_end - _t_minibatch_start:.4f}s")
-
                 mini_batch_metrics = {"actor/grad_norm": grad_norm.detach().item()}
                 append_to_dict(metrics, mini_batch_metrics)
-
-        if _debug_is_rank0:
-            torch.cuda.synchronize()
-            _t_update_end = time.time()
-            print(f"[DEBUG update_policy] TOTAL: {_t_update_end - _t_update_start:.4f}s")
-
         self.actor_optimizer.zero_grad()
         return metrics
