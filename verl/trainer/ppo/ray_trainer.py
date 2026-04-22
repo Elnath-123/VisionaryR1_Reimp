@@ -1307,6 +1307,24 @@ class RayPPOTrainer:
             old_log_prob = tu.get_tensordict({"old_log_probs": log_probs.float(), "entropys": entropy.float()})
             old_log_prob = DataProto.from_tensordict(old_log_prob)
         else:
+            import ray
+            # Phase 2: deduplicate mm_inputs by uid and transfer via single ObjectRef
+            # Avoids serializing 38GB (2048 repeated entries) — only serialize 256 unique entries (~4.8GB)
+            if batch.non_tensor_batch and 'multi_modal_inputs' in batch.non_tensor_batch:
+                uids = batch.non_tensor_batch['uid']
+                mm_inputs = batch.non_tensor_batch['multi_modal_inputs']
+                unique_mm = {}
+                for i, uid in enumerate(uids):
+                    uid_key = str(uid)
+                    if uid_key not in unique_mm:
+                        unique_mm[uid_key] = mm_inputs[i]
+                mm_ref = ray.put(unique_mm)
+                batch.meta_info['_mm_inputs_ref'] = mm_ref
+                del batch.non_tensor_batch['multi_modal_inputs']
+                del unique_mm
+            # Also strip raw_prompt (not needed by compute_log_prob workers)
+            if batch.non_tensor_batch and 'raw_prompt' in batch.non_tensor_batch:
+                del batch.non_tensor_batch['raw_prompt']
             old_log_prob = self.actor_rollout_wg.compute_log_prob(batch)
             old_log_prob_mfu = 0
         return old_log_prob, old_log_prob_mfu
@@ -1344,6 +1362,12 @@ class RayPPOTrainer:
             actor_output["perf/mfu/actor"] = actor_output.pop("actor/mfu")
             actor_output = DataProto.from_single_dict(data={}, meta_info={"metrics": actor_output})
         else:
+            # Phase 1: strip large non-tensor fields before dispatch (workers restore from cache)
+            # multi_modal_inputs (~38GB) and raw_prompt (~600MB) are not needed for update_actor dispatch;
+            # workers restore multi_modal_inputs from self._cached_mm_inputs set during compute_log_prob
+            for key in ['multi_modal_inputs', 'raw_prompt']:
+                if batch.non_tensor_batch and key in batch.non_tensor_batch:
+                    del batch.non_tensor_batch[key]
             actor_output = self.actor_rollout_wg.update_actor(batch)
         return actor_output
 
