@@ -150,26 +150,143 @@ def _get_input_embeds(
         image_embeds, deepstack_image_embeds = model.visual(pixel_values, grid_thw=image_grid_thw)
         n_image_tokens = (input_ids == model.config.image_token_id).sum().item()
         n_image_features = image_embeds.shape[0]
+
         if n_image_tokens != n_image_features:
-            logger.warning(
-                f"Image features and image tokens do not match: tokens: {n_image_tokens}, features {n_image_features}. "
-                f"Auto-aligning (pad/truncate) to avoid crash."
-            )
-            if n_image_features < n_image_tokens:
-                # Pad image_embeds with zeros to match token count
-                pad_size = n_image_tokens - n_image_features
-                pad_embeds = torch.zeros(pad_size, image_embeds.shape[1], dtype=image_embeds.dtype, device=image_embeds.device)
-                image_embeds = torch.cat([image_embeds, pad_embeds], dim=0)
-                if deepstack_image_embeds is not None:
-                    deepstack_image_embeds = [
-                        torch.cat([emb, torch.zeros(pad_size, emb.shape[1], dtype=emb.dtype, device=emb.device)], dim=0)
-                        for emb in deepstack_image_embeds
-                    ]
+            # ===== DEBUG: diagnose n_image_tokens != n_image_features =====
+            import datetime
+            image_token_id = model.config.image_token_id
+            vision_start_token_id = getattr(model.config, 'vision_start_token_id', None)
+            vision_end_token_id = getattr(model.config, 'vision_end_token_id', None)
+
+            _debug_lines = []
+            def _dbg(msg):
+                _debug_lines.append(msg)
+                print(msg)
+
+            _dbg(f"\n{'='*80}")
+            _dbg(f"[DEBUG] timestamp={datetime.datetime.now().isoformat()}")
+            _dbg(f"[DEBUG] n_image_tokens={n_image_tokens}, n_image_features={n_image_features}, "
+                 f"diff={n_image_tokens - n_image_features}")
+            _dbg(f"[DEBUG] image_token_id={image_token_id}, "
+                 f"vision_start_token_id={vision_start_token_id}, "
+                 f"vision_end_token_id={vision_end_token_id}")
+            _dbg(f"[DEBUG] input_ids.shape={input_ids.shape}, pixel_values.shape={pixel_values.shape}")
+            _dbg(f"[DEBUG] image_grid_thw={image_grid_thw}")
+
+            # Compute expected features from image_grid_thw
+            if image_grid_thw is not None:
+                merge_size = getattr(model.config, 'vision_config', None)
+                merge_size = getattr(merge_size, 'spatial_merge_size', 2) if merge_size else 2
+                expected_features_per_image = []
+                for i, thw in enumerate(image_grid_thw):
+                    t, h, w = thw[0].item(), thw[1].item(), thw[2].item()
+                    expected = t * (h // merge_size) * (w // merge_size)
+                    expected_features_per_image.append(expected)
+                    _dbg(f"[DEBUG]   image[{i}]: t={t}, h={h}, w={w}, "
+                         f"expected_features={expected}")
+                _dbg(f"[DEBUG]   total expected features from grid_thw: "
+                     f"{sum(expected_features_per_image)}")
+
+            # Per-sample analysis for batched input_ids
+            for batch_idx in range(input_ids.shape[0]):
+                ids = input_ids[batch_idx]
+                img_positions = (ids == image_token_id).nonzero(as_tuple=True)[0]
+                n_img = img_positions.shape[0]
+                _dbg(f"[DEBUG] batch[{batch_idx}]: seq_len={ids.shape[0]}, "
+                     f"n_image_tokens={n_img}")
+                if n_img > 0:
+                    _dbg(f"[DEBUG]   image token positions: "
+                         f"first={img_positions[0].item()}, "
+                         f"last={img_positions[-1].item()}")
+
+                # Find vision_start / vision_end boundaries to detect
+                # image tokens outside of <vision_start>...<vision_end> blocks
+                if vision_start_token_id is not None and vision_end_token_id is not None:
+                    vs_positions = (ids == vision_start_token_id).nonzero(as_tuple=True)[0].tolist()
+                    ve_positions = (ids == vision_end_token_id).nonzero(as_tuple=True)[0].tolist()
+                    _dbg(f"[DEBUG]   vision_start positions ({len(vs_positions)}): {vs_positions}")
+                    _dbg(f"[DEBUG]   vision_end positions ({len(ve_positions)}): {ve_positions}")
+
+                    # Check each image token: is it inside a vision block?
+                    outside_block = []
+                    for pos in img_positions.tolist():
+                        inside = False
+                        for vs, ve in zip(vs_positions, ve_positions):
+                            if vs < pos < ve:
+                                inside = True
+                                break
+                        if not inside:
+                            outside_block.append(pos)
+                    if outside_block:
+                        _dbg(f"[DEBUG]   *** IMAGE TOKENS OUTSIDE vision blocks: "
+                             f"positions={outside_block}")
+                        for pos in outside_block:
+                            ctx_start = max(0, pos - 5)
+                            ctx_end = min(ids.shape[0], pos + 6)
+                            ctx_ids = ids[ctx_start:ctx_end].tolist()
+                            _dbg(f"[DEBUG]     context around pos {pos}: "
+                                 f"ids[{ctx_start}:{ctx_end}]={ctx_ids}")
+                    else:
+                        _dbg(f"[DEBUG]   All image tokens are inside vision blocks")
+
+                # Show the tail of the sequence to check if response
+                # generated an image token
+                tail_len = min(30, ids.shape[0])
+                tail_ids = ids[-tail_len:].tolist()
+                tail_has_img = image_token_id in tail_ids
+                _dbg(f"[DEBUG]   tail {tail_len} token ids: {tail_ids}")
+                _dbg(f"[DEBUG]   tail contains image_token_id? {tail_has_img}")
+
+            _dbg(f"{'='*80}\n")
+            print("", flush=True)
+
+            # Write debug info to file
+            _debug_log_path = "/root/paddlejob/workspace/env_run/output/rqli/image_token_mismatch_debug.log"
+            try:
+                with open(_debug_log_path, "a") as _f:
+                    _f.write("\n".join(_debug_lines) + "\n")
+                print(f"[DEBUG] Debug info written to {_debug_log_path}")
+            except Exception as _e:
+                print(f"[DEBUG] Failed to write debug log: {_e}")
+            # ===== END DEBUG =====
+
+            # Defensive fix: replace stray image tokens (outside vision blocks)
+            # with pad_token_id so training can continue.
+            image_token_id = model.config.image_token_id
+            vision_start_token_id = getattr(model.config, 'vision_start_token_id', None)
+            vision_end_token_id = getattr(model.config, 'vision_end_token_id', None)
+            pad_token_id = getattr(model.config, 'pad_token_id', None) or 0
+
+            if vision_start_token_id is not None and vision_end_token_id is not None:
+                fixed = 0
+                for batch_idx in range(input_ids.shape[0]):
+                    ids = input_ids[batch_idx]
+                    img_positions = (ids == image_token_id).nonzero(as_tuple=True)[0]
+                    vs_pos = (ids == vision_start_token_id).nonzero(as_tuple=True)[0].tolist()
+                    ve_pos = (ids == vision_end_token_id).nonzero(as_tuple=True)[0].tolist()
+                    for pos in img_positions.tolist():
+                        inside = any(vs < pos < ve for vs, ve in zip(vs_pos, ve_pos))
+                        if not inside:
+                            input_ids[batch_idx, pos] = pad_token_id
+                            fixed += 1
+                if fixed > 0:
+                    print(f"[DEBUG] Replaced {fixed} stray image token(s) with pad_token_id={pad_token_id}", flush=True)
+                    # Recompute embeddings and counts after fix
+                    inputs_embeds = model.get_input_embeddings()(input_ids)
+                    n_image_tokens = (input_ids == image_token_id).sum().item()
+                    assert n_image_tokens == n_image_features, (
+                        f"Still mismatched after fix: tokens={n_image_tokens}, features={n_image_features}"
+                    )
+                else:
+                    raise ValueError(
+                        f"Image features and image tokens do not match: tokens: {n_image_tokens}, features {n_image_features}. "
+                        f"No stray tokens found outside vision blocks — likely a data issue."
+                    )
             else:
-                # Truncate image_embeds to match token count
-                image_embeds = image_embeds[:n_image_tokens]
-                if deepstack_image_embeds is not None:
-                    deepstack_image_embeds = [emb[:n_image_tokens] for emb in deepstack_image_embeds]
+                raise ValueError(
+                    f"Image features and image tokens do not match: tokens: {n_image_tokens}, features {n_image_features}"
+                )
+
 
         mask = input_ids == model.config.image_token_id
         mask_unsqueezed = mask.unsqueeze(-1)

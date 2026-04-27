@@ -80,7 +80,7 @@ fixed_ratio_sampler_path=${RQHOME}/repos/verl/verl/utils/dataset/fixed_ratio_sam
 TRAIN_BS=256
 MINI_TRAIN_BS=64
 TP_SIZE=1
-NNODES=2
+NNODES=4
 N_GPUS=8
 ROLLOUT_N=8
 
@@ -148,7 +148,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.name=vllm \
     +actor_rollout_ref.rollout.engine_kwargs.vllm.disable_mm_preprocessor_cache=True \
     actor_rollout_ref.rollout.gpu_memory_utilization=0.75 \
-    actor_rollout_ref.rollout.enable_chunked_prefill=False \
+    actor_rollout_ref.rollout.enable_chunked_prefill=True \
     actor_rollout_ref.rollout.enforce_eager=False \
     actor_rollout_ref.rollout.free_cache_engine=True \
     actor_rollout_ref.rollout.n=${ROLLOUT_N} \

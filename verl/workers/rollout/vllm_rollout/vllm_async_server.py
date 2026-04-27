@@ -494,6 +494,21 @@ class vLLMHttpServerBase:
         )
         sampling_params["logprobs"] = 0 if sampling_params.pop("logprobs", False) else None
         sampling_params.setdefault("repetition_penalty", self.config.get("repetition_penalty", 1.0))
+        # Ban image/video tokens from being generated in rollout responses.
+        # vLLM V1 does not support per-request logits_processors, so use
+        # logit_bias. Direct SamplingParams() construction preserves float("-inf")
+        # without clamping; vLLM V1's LogitBiasLogitsProcessor applies it as
+        # logits += bias (no clamp), making -inf a hard ban.
+        _bias = sampling_params.pop("logit_bias", {}) or {}
+        for _attr in ("image_token_id", "video_token_id"):
+            _tid = getattr(self.model_config.hf_config, _attr, None)
+            if _tid is not None:
+                _bias[_tid] = float("-inf")
+        if _bias:
+            sampling_params["logit_bias"] = _bias
+        if not hasattr(self, "_logit_bias_logged"):
+            logger.warning(f"[DEBUG] logit_bias for vision token ban: {_bias}")
+            self._logit_bias_logged = True
         sampling_params = SamplingParams(max_tokens=max_tokens, **sampling_params)
         prompt_ids = _qwen2_5_vl_dedup_image_tokens(prompt_ids, self.model_config.processor)
         multi_modal_data = {}
