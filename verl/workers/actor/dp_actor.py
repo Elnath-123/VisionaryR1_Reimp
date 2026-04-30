@@ -91,6 +91,15 @@ class DataParallelPPOActor(BasePPOActor):
         else:
             self.scaler = None
 
+        # Token IDs whose logits are forced to -inf before softmax, mirroring the
+        # logit_bias applied in vllm rollout (e.g. image_token_id / video_token_id).
+        # Keeping both sides consistent eliminates the systematic log_prob gap that
+        # inflates train-infer KL (k3) when the model assigns high probability to
+        # these tokens.
+        self._ban_token_ids: list[int] = list(self.config.get("ban_token_ids", None) or [])
+        if self._ban_token_ids and torch.distributed.get_rank() == 0:
+            print(f"{role} ban_token_ids={self._ban_token_ids}")
+
     def _forward_micro_batch(
         self, micro_batch, temperature, calculate_entropy=False
     ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -212,6 +221,11 @@ class DataParallelPPOActor(BasePPOActor):
                     logits_rmpad = output.logits.squeeze(0)  # (total_nnz, vocab_size)
                     logits_rmpad.div_(temperature)
 
+                    # Ban specified token IDs to match vllm rollout logit_bias,
+                    # keeping train-side and rollout-side log_prob distributions consistent.
+                    if self._ban_token_ids:
+                        logits_rmpad[:, self._ban_token_ids] = float("-inf")
+
                     # if use_sp: ((total_nnz / sp) + pad) ; if not use_sp: (batch, seqlen)
                     inplace_backward = True
                     if calculate_entropy:
@@ -289,6 +303,11 @@ class DataParallelPPOActor(BasePPOActor):
                 )  # prevent model thinks we are generating
 
                 if self.use_fused_kernels:
+                    if self._ban_token_ids:
+                        logger.warning(
+                            "ban_token_ids is set but use_fused_kernels=True; "
+                            "logit masking is skipped for this path."
+                        )
                     log_probs = output.log_probs[:, -response_length - 1 : -1]
                     entropy = output.entropy[:, -response_length - 1 : -1]  # (bsz, response_length)
 
@@ -297,6 +316,12 @@ class DataParallelPPOActor(BasePPOActor):
 
                     logits.div_(temperature)
                     logits = logits[:, -response_length - 1 : -1, :]  # (bsz, response_length, vocab_size)
+
+                    # Ban specified token IDs to match vllm rollout logit_bias,
+                    # keeping train-side and rollout-side log_prob distributions consistent.
+                    if self._ban_token_ids:
+                        logits[:, :, self._ban_token_ids] = float("-inf")
+
                     log_probs = logprobs_from_logits(logits, micro_batch["responses"])
                     if calculate_entropy:
                         if not self.config.entropy_checkpointing:

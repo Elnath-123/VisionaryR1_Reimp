@@ -13,7 +13,7 @@
 # limitations under the License.
 
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, List, Optional
 
 from omegaconf import MISSING
 
@@ -162,6 +162,11 @@ class ActorConfig(BaseConfig):
     rollout_n: int = MISSING  # must be override by sampling config
     model_config: HFModelConfig = field(default_factory=BaseConfig)
     router_replay: RouterReplayConfig = field(default_factory=RouterReplayConfig)
+
+    # Token IDs to ban during forward pass (logits set to -inf before softmax).
+    # Used to keep training-side log_prob consistent with rollout-side logit_bias.
+    # E.g. for Qwen3-VL: [151655, 151656] (image_token_id, video_token_id).
+    ban_token_ids: List[int] = field(default_factory=list)
 
     # Store global batch info for loss aggregation:
     # dp_size: data parallel size
