@@ -100,11 +100,13 @@ def llm_judge_exact_match(predict_str: str, ground_truth: str, question: str = "
     Returns 1.0 / 0.0. Falls back to 0.0 on API errors or exhausted retries.
     """
     try:
+        import httpx
         client = OpenAI(
-            api_key=os.getenv("OPENAI_API_KEY", ""),
-            base_url=os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+            api_key=os.getenv("OPENAI_API_KEY", "EMPTY"),
+            base_url=os.getenv("OPENAI_BASE_URL", "http://10.52.100.14:8000/v1"),
+            http_client=httpx.Client(trust_env=False),
         )
-        model_name = os.getenv("OPENAI_MODEL_NAME", "gpt-4o-mini")
+        model_name = os.getenv("OPENAI_MODEL_NAME", "Qwen3.5-27B")
     except Exception:
         return 0.0
 
@@ -116,7 +118,7 @@ def llm_judge_exact_match(predict_str: str, ground_truth: str, question: str = "
 
     for _ in range(3):
         try:
-            print("start llm judge")
+            print("=====================start llm judge=====================")
             response = client.chat.completions.create(
                 model=model_name,
                 messages=[{"role": "user", "content": prompt}],
@@ -140,8 +142,9 @@ def llm_judge_exact_match(predict_str: str, ground_truth: str, question: str = "
             # response not parseable as int → retry
             print(f"[LLM Judge] predict={repr(predict_str[:80])} gt={repr(ground_truth[:80])} output={repr(content)} not parseable as int, retrying")
             continue
-        except Exception:
+        except Exception as e:
             # network / API error → immediate fallback
+            print(f"[LLM Judge] predict={repr(predict_str[:80])} gt={repr(ground_truth[:80])} exception={e!r}, fallback to 0.0")
             return 0.0
 
     # all 3 retries gave non-0/1 output
@@ -157,7 +160,7 @@ def compute_exact_match_reward(ans: str, gt: str, question: str = "") -> float:
     else:
         reward = 1.0 if ans.strip().lower() == gt.strip().lower() else 0.0
 
-    use_llm_judge = os.getenv("USE_LLM_JUDGE", "False")
+    use_llm_judge = os.getenv("USE_LLM_JUDGE", "True")
 
     if reward == 0.0 and use_llm_judge == "True":
         reward = llm_judge_exact_match(ans, gt, question=question)
