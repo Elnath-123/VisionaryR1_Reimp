@@ -1676,95 +1676,99 @@ class RayPPOTrainer:
                     # ---- Second rollout: extract captions from first rollout responses ----
                     # Must happen BEFORE balance_batch so that extra_info indices stay aligned
                     # through any reorder performed by balance_batch.
-                    with marked_timer("second_gen", timing_raw, color="cyan"):
-                        _batch_size = len(batch)
-                        _captions = []
-                        for _i in range(_batch_size):
-                            _di = batch[_i]
-                            _plen = _di.batch["prompts"].shape[-1]
-                            _rlen = int(_di.batch["attention_mask"][_plen:].sum().item())
-                            _resp_ids = _di.batch["responses"][:_rlen]
-                            _resp_text = self.tokenizer.decode(_resp_ids, skip_special_tokens=True)
-                            _captions.append(_extract_tag_content(_resp_text, "info"))
+                    # When use_reward_loop=True the second generation and caption_response
+                    # injection are handled inside TwoRolloutAgentLoop.run(), so we skip the
+                    # trainer-side block entirely.
+                    if not self.use_reward_loop:
+                        with marked_timer("second_gen", timing_raw, color="cyan"):
+                            _batch_size = len(batch)
+                            _captions = []
+                            for _i in range(_batch_size):
+                                _di = batch[_i]
+                                _plen = _di.batch["prompts"].shape[-1]
+                                _rlen = int(_di.batch["attention_mask"][_plen:].sum().item())
+                                _resp_ids = _di.batch["responses"][:_rlen]
+                                _resp_text = self.tokenizer.decode(_resp_ids, skip_special_tokens=True)
+                                _captions.append(_extract_tag_content(_resp_text, "info"))
 
-                        _valid_indices = [_i for _i, _c in enumerate(_captions) if _c.strip()]
+                            _valid_indices = [_i for _i, _c in enumerate(_captions) if _c.strip()]
 
-                        _second_responses_text = None
-                        _sg_out = None
-                        if _valid_indices:
-                            _second_gen_batch = self._build_second_rollout_batch(
-                                batch, _captions, _valid_indices
-                            )
-
-                            _second_gen_batch.meta_info = {
-                                "eos_token_id": self.tokenizer.eos_token_id,
-                                "pad_token_id": self.tokenizer.pad_token_id,
-                                "global_steps": self.global_steps,
-                            }
-                            _size_div = self.config.actor_rollout_ref.rollout.agent.num_workers
-                            _sg_padded, _sg_pad_size = pad_dataproto_to_divisor(
-                                _second_gen_batch, _size_div
-                            )
-                            _sg_out_padded = self.async_rollout_manager.generate_sequences(_sg_padded)
-                            _sg_out_padded.meta_info.pop("timing", None)
-                            _sg_out = unpad_dataproto(_sg_out_padded, pad_size=_sg_pad_size)
-                            _second_responses_text = [
-                                self.tokenizer.decode(
-                                    _sg_out.batch["responses"][_j], skip_special_tokens=True
-                                )
-                                for _j in range(len(_sg_out))
-                            ]
-
-                        # Store second-rollout response text into each sample's extra_info
-                        # so compute_score can call compute_caption_reward itself.
-                        # Initialise all entries to "" so samples with no valid <info>
-                        # get caption_reward = 0.0 from compute_score.
-                        if "extra_info" not in batch.non_tensor_batch:
-                            batch.non_tensor_batch["extra_info"] = np.array(
-                                [{} for _ in range(_batch_size)], dtype=object
-                            )
-                        for _i in range(_batch_size):
-                            # IMPORTANT: DataProto.repeat() uses np.repeat() on object arrays,
-                            # which is a shallow copy — all rollout_n copies of the same original
-                            # sample share the SAME Python dict object. If we mutate the dict
-                            # in-place (e.g. setting "caption_response"), the change propagates
-                            # to every copy of that sample, including copies whose first-rollout
-                            # response had no valid <info> block. This would incorrectly assign
-                            # a non-empty caption_response to samples that never went through the
-                            # second rollout, potentially corrupting their caption_reward.
-                            # Fix: replace the shared dict with a fresh shallow copy before
-                            # writing, so each position in the batch has its own independent dict.
-                            batch.non_tensor_batch["extra_info"][_i] = {**batch.non_tensor_batch["extra_info"][_i]}
-                            batch.non_tensor_batch["extra_info"][_i]["caption_response"] = ""
-                            # Inject problem_type from dataset column so reward functions can
-                            # branch on it (e.g. compute_accuracy_reward in two_rollout_reward.py).
-                            if "problem_type" in batch.non_tensor_batch:
-                                batch.non_tensor_batch["extra_info"][_i]["problem_type"] = (
-                                    batch.non_tensor_batch["problem_type"][_i]
+                            _second_responses_text = None
+                            _sg_out = None
+                            if _valid_indices:
+                                _second_gen_batch = self._build_second_rollout_batch(
+                                    batch, _captions, _valid_indices
                                 )
 
-                        if _second_responses_text is not None:
-                            for _j, _idx in enumerate(_valid_indices):
-                                batch.non_tensor_batch["extra_info"][_idx]["caption_response"] = (
-                                    _second_responses_text[_j]
+                                _second_gen_batch.meta_info = {
+                                    "eos_token_id": self.tokenizer.eos_token_id,
+                                    "pad_token_id": self.tokenizer.pad_token_id,
+                                    "global_steps": self.global_steps,
+                                }
+                                _size_div = self.config.actor_rollout_ref.rollout.agent.num_workers
+                                _sg_padded, _sg_pad_size = pad_dataproto_to_divisor(
+                                    _second_gen_batch, _size_div
                                 )
+                                _sg_out_padded = self.async_rollout_manager.generate_sequences(_sg_padded)
+                                _sg_out_padded.meta_info.pop("timing", None)
+                                _sg_out = unpad_dataproto(_sg_out_padded, pad_size=_sg_pad_size)
+                                _second_responses_text = [
+                                    self.tokenizer.decode(
+                                        _sg_out.batch["responses"][_j], skip_special_tokens=True
+                                    )
+                                    for _j in range(len(_sg_out))
+                                ]
 
-                        # Store caption input/output text into non_tensor_batch so they survive
-                        # balance_batch reordering and stay aligned with gts/caption_reward in logs.
-                        _caption_inputs_for_log = np.array([""] * _batch_size, dtype=object)
-                        _caption_outputs_for_log = np.array([""] * _batch_size, dtype=object)
-                        if _sg_out is not None:
-                            _sg_inputs_decoded = self.tokenizer.batch_decode(
-                                _sg_out.batch["prompts"], skip_special_tokens=True
-                            )
-                            _sg_outputs_decoded = self.tokenizer.batch_decode(
-                                _sg_out.batch["responses"], skip_special_tokens=True
-                            )
-                            for _j, _idx in enumerate(_valid_indices):
-                                _caption_inputs_for_log[_idx] = _sg_inputs_decoded[_j]
-                                _caption_outputs_for_log[_idx] = _sg_outputs_decoded[_j]
-                        batch.non_tensor_batch["caption_input_for_log"] = _caption_inputs_for_log
-                        batch.non_tensor_batch["caption_output_for_log"] = _caption_outputs_for_log
+                            # Store second-rollout response text into each sample's extra_info
+                            # so compute_score can call compute_caption_reward itself.
+                            # Initialise all entries to "" so samples with no valid <info>
+                            # get caption_reward = 0.0 from compute_score.
+                            if "extra_info" not in batch.non_tensor_batch:
+                                batch.non_tensor_batch["extra_info"] = np.array(
+                                    [{} for _ in range(_batch_size)], dtype=object
+                                )
+                            for _i in range(_batch_size):
+                                # IMPORTANT: DataProto.repeat() uses np.repeat() on object arrays,
+                                # which is a shallow copy — all rollout_n copies of the same original
+                                # sample share the SAME Python dict object. If we mutate the dict
+                                # in-place (e.g. setting "caption_response"), the change propagates
+                                # to every copy of that sample, including copies whose first-rollout
+                                # response had no valid <info> block. This would incorrectly assign
+                                # a non-empty caption_response to samples that never went through the
+                                # second rollout, potentially corrupting their caption_reward.
+                                # Fix: replace the shared dict with a fresh shallow copy before
+                                # writing, so each position in the batch has its own independent dict.
+                                batch.non_tensor_batch["extra_info"][_i] = {**batch.non_tensor_batch["extra_info"][_i]}
+                                batch.non_tensor_batch["extra_info"][_i]["caption_response"] = ""
+                                # Inject problem_type from dataset column so reward functions can
+                                # branch on it (e.g. compute_accuracy_reward in two_rollout_reward.py).
+                                if "problem_type" in batch.non_tensor_batch:
+                                    batch.non_tensor_batch["extra_info"][_i]["problem_type"] = (
+                                        batch.non_tensor_batch["problem_type"][_i]
+                                    )
+
+                            if _second_responses_text is not None:
+                                for _j, _idx in enumerate(_valid_indices):
+                                    batch.non_tensor_batch["extra_info"][_idx]["caption_response"] = (
+                                        _second_responses_text[_j]
+                                    )
+
+                            # Store caption input/output text into non_tensor_batch so they survive
+                            # balance_batch reordering and stay aligned with gts/caption_reward in logs.
+                            _caption_inputs_for_log = np.array([""] * _batch_size, dtype=object)
+                            _caption_outputs_for_log = np.array([""] * _batch_size, dtype=object)
+                            if _sg_out is not None:
+                                _sg_inputs_decoded = self.tokenizer.batch_decode(
+                                    _sg_out.batch["prompts"], skip_special_tokens=True
+                                )
+                                _sg_outputs_decoded = self.tokenizer.batch_decode(
+                                    _sg_out.batch["responses"], skip_special_tokens=True
+                                )
+                                for _j, _idx in enumerate(_valid_indices):
+                                    _caption_inputs_for_log[_idx] = _sg_inputs_decoded[_j]
+                                    _caption_outputs_for_log[_idx] = _sg_outputs_decoded[_j]
+                            batch.non_tensor_batch["caption_input_for_log"] = _caption_inputs_for_log
+                            batch.non_tensor_batch["caption_output_for_log"] = _caption_outputs_for_log
 
                     # ---- End second rollout ----
 

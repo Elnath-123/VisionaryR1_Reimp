@@ -180,8 +180,9 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.max_num_batched_tokens=${MAX_NUM_BATCHED_TOKENS} \
     actor_rollout_ref.rollout.max_model_len=$(($MAX_PROMPT_LENGTH + $MAX_RESPONSE_LENGTH)) \
     actor_rollout_ref.rollout.calculate_log_probs=True \
-    actor_rollout_ref.actor.ban_token_ids=[151655,151656] \
-    actor_rollout_ref.ref.ban_token_ids=[151655,151656] \
+    actor_rollout_ref.rollout.agent.default_agent_loop=two_rollout_agent \
+    +actor_rollout_ref.actor.ban_token_ids=[151655,151656] \
+    +actor_rollout_ref.ref.ban_token_ids=[151655,151656] \
     algorithm.use_kl_in_reward=False \
     algorithm.rollout_correction.rollout_is=${ROLLOUT_IS} \
     algorithm.rollout_correction.rollout_is_threshold=${ICE_POP_CLIP_HIGH} \

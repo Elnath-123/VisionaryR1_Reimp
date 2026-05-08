@@ -224,17 +224,22 @@ def clip_by_value(x: torch.Tensor, tensor_min: torch.Tensor, tensor_max: torch.T
 def entropy_from_logits(logits: torch.Tensor) -> torch.Tensor:
     """Calculate Shannon entropy from unnormalized logits.
 
-    Computes H(p) = -sum(p * log(p)) using the numerically stable formula:
-    entropy = logsumexp(logits) - sum(softmax(logits) * logits)
+    Computes H(p) = -sum(p * log(p)) using log_softmax for numerical stability.
+    Tokens whose logits are -inf (e.g. banned tokens) are assigned probability 0
+    and contribute 0 to the entropy sum (0 * log(0) = 0 by convention).
 
     Args:
         logits: Unnormalized log-probabilities of shape (..., vocab_size).
+            May contain -inf entries for masked/banned tokens.
 
     Returns:
         torch.Tensor: Entropy values with shape (...,), one per distribution.
     """
-    pd = torch.nn.functional.softmax(logits, dim=-1)
-    entropy = torch.logsumexp(logits, dim=-1) - torch.sum(pd * logits, dim=-1)
+    log_pd = torch.nn.functional.log_softmax(logits, dim=-1)
+    pd = log_pd.exp()
+    # p=0 tokens (logit=-inf) contribute 0 to entropy by definition; skip them
+    # to avoid 0*(-inf)=NaN which nan_to_num may not suppress under torch.compile.
+    entropy = -torch.sum(torch.where(pd > 0, pd * log_pd, torch.zeros_like(log_pd)), dim=-1)
     return entropy
 
 
@@ -257,8 +262,9 @@ def entropy_from_logits_with_chunking(logits: torch.Tensor, chunk_size: int = 20
     entropy = torch.zeros(logits.shape[0], device=logits.device)
     for i in range(0, logits.shape[0], chunk_size):
         logits_chunk = logits[i : i + chunk_size].float()
-        pd_chunk = torch.nn.functional.softmax(logits_chunk, dim=-1)
-        entropy_chunk = torch.logsumexp(logits_chunk, dim=-1) - torch.sum(pd_chunk * logits_chunk, dim=-1)
+        log_pd_chunk = torch.nn.functional.log_softmax(logits_chunk, dim=-1)
+        pd_chunk = log_pd_chunk.exp()
+        entropy_chunk = -torch.sum(torch.where(pd_chunk > 0, pd_chunk * log_pd_chunk, torch.zeros_like(log_pd_chunk)), dim=-1)
         entropy[i : i + chunk_size] = entropy_chunk
     return entropy
 
