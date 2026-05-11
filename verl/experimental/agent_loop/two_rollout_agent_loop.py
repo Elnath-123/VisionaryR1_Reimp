@@ -26,11 +26,15 @@ Usage: set
     reward_model.use_reward_loop=True
 in the training script.
 """
+import base64
+import io
 import logging
 import os
 import re
 from typing import Any
 from uuid import uuid4
+
+import yaml
 
 from verl.experimental.agent_loop.agent_loop import AgentLoopBase, AgentLoopOutput, register
 
@@ -61,6 +65,16 @@ class TwoRolloutAgentLoop(AgentLoopBase):
         super().__init__(*args, **kwargs)
         self.prompt_length = self.config.actor_rollout_ref.rollout.prompt_length
         self.response_length = self.config.actor_rollout_ref.rollout.response_length
+
+        # Load second_rollout_system_prompt from YAML config if available
+        self.second_rollout_system_prompt = SECOND_ROLLOUT_SYSTEM_PROMPT
+        prompt_cfg_file = self.config.algorithm.get("prompt_config_file", None)
+        if prompt_cfg_file and os.path.exists(prompt_cfg_file):
+            with open(prompt_cfg_file, "r") as f:
+                prompt_cfg = yaml.safe_load(f)
+            if "second_rollout_system_prompt" in prompt_cfg:
+                self.second_rollout_system_prompt = prompt_cfg["second_rollout_system_prompt"]
+                logger.info(f"Loaded second_rollout_system_prompt from {prompt_cfg_file}")
 
     # ------------------------------------------------------------------
     # helpers
@@ -94,7 +108,7 @@ class TwoRolloutAgentLoop(AgentLoopBase):
 
         tail = TYPE_TEMPLATE_SECOND_ROLLOUT.get(problem_type, "")
         return [
-            {"role": "system", "content": SECOND_ROLLOUT_SYSTEM_PROMPT},
+            {"role": "system", "content": self.second_rollout_system_prompt},
             {"role": "user", "content": f"Input Format:\nText:{caption}\nQuestion:{question}\n{tail}"},
         ]
 
@@ -146,6 +160,17 @@ class TwoRolloutAgentLoop(AgentLoopBase):
             extra_info = {}
             kwargs["extra_info"] = extra_info
         extra_info["caption_response"] = ""
+
+        # ---- Encode image to base64 for reward judge (relevance judge) ----
+        extra_info["image_base64"] = ""
+        if images:
+            try:
+                img = images[0]
+                buf = io.BytesIO()
+                img.save(buf, format="JPEG", quality=85)
+                extra_info["image_base64"] = base64.b64encode(buf.getvalue()).decode("utf-8")
+            except Exception as e:
+                logger.warning(f"Failed to encode image to base64: {e}")
 
         # Initialise log fields for all samples (including those without a valid caption)
         caption_input_for_log = ""

@@ -585,6 +585,12 @@ class RayPPOTrainer:
             ]
 
             extra_infos_to_dump = {"caption_reward": caption_rewards}
+            if "gate_score" in reward_extra_infos_dict:
+                extra_infos_to_dump["gate_score"] = list(reward_extra_infos_dict["gate_score"])
+            if "relevance_score" in reward_extra_infos_dict:
+                extra_infos_to_dump["relevance_score"] = list(reward_extra_infos_dict["relevance_score"])
+            if "caption_acc_score" in reward_extra_infos_dict:
+                extra_infos_to_dump["caption_acc_score"] = list(reward_extra_infos_dict["caption_acc_score"])
             if "data_source" in batch.non_tensor_batch:
                 extra_infos_to_dump["data_source"] = batch.non_tensor_batch["data_source"].tolist()
             if "extra_info" in batch.non_tensor_batch:
@@ -603,6 +609,66 @@ class RayPPOTrainer:
                 reward_extra_infos_dict=extra_infos_to_dump,
                 dump_path=caption_rollout_data_dir,
             )
+
+    def _log_judge_data(
+        self,
+        batch: DataProto,
+        reward_extra_infos_dict: dict,
+        timing_raw: dict,
+        judge_log_dir: str,
+    ):
+        """Log per-sample LLM judge details to a dedicated per-step JSONL file."""
+        with marked_timer("dump_judge_logs", timing_raw, color="green"):
+            os.makedirs(judge_log_dir, exist_ok=True)
+            filename = os.path.join(judge_log_dir, f"{self.global_steps}.jsonl")
+
+            n = len(batch)
+
+            # Numeric scores from reward_extra_infos_dict
+            gate_scores = reward_extra_infos_dict.get("gate_score", [1.0] * n)
+            relevance_scores = reward_extra_infos_dict.get("relevance_score", [0.5] * n)
+            caption_acc_scores = reward_extra_infos_dict.get("caption_acc_score", [0.0] * n)
+            accuracy_rewards = reward_extra_infos_dict.get("accuracy_reward", [0.0] * n)
+            caption_rewards = reward_extra_infos_dict.get("caption_reward", [0.0] * n)
+
+            # Metadata from batch
+            data_sources = batch.non_tensor_batch.get("data_source", np.array([""] * n, dtype=object)).tolist()
+            ground_truths = [
+                item.non_tensor_batch.get("reward_model", {}).get("ground_truth", "")
+                for item in batch
+            ]
+
+            lines = []
+            for i in range(n):
+                # String details from extra_info (written by compute_score into the reference)
+                ei = batch.non_tensor_batch.get("extra_info", [{}] * n)
+                ei_i = ei[i] if i < len(ei) else {}
+
+                entry = {
+                    "step": self.global_steps,
+                    "data_source": data_sources[i],
+                    "data_unique_id": ei_i.get("data_unique_id", ""),
+                    "problem_type": ei_i.get("problem_type", ""),
+                    "question": ei_i.get("judge_question", ""),
+                    "ground_truth": ground_truths[i],
+                    "caption": ei_i.get("judge_caption", ""),
+                    "gate_score": gate_scores[i] if i < len(gate_scores) else 1.0,
+                    "gate_raw_output": ei_i.get("gate_raw_output", ""),
+                    "relevance_score": relevance_scores[i] if i < len(relevance_scores) else 0.5,
+                    "relevance_raw_output": ei_i.get("relevance_raw_output", ""),
+                    "caption_response": ei_i.get("judge_caption_response", ""),
+                    "caption_acc_score": caption_acc_scores[i] if i < len(caption_acc_scores) else 0.0,
+                    "caption_acc_judge_detail": ei_i.get("caption_acc_judge_detail", ""),
+                    "accuracy_reward": accuracy_rewards[i] if i < len(accuracy_rewards) else 0.0,
+                    "acc_judge_detail": ei_i.get("acc_judge_detail", ""),
+                    "caption_reward": caption_rewards[i] if i < len(caption_rewards) else 0.0,
+                }
+                lines.append(json.dumps(entry, ensure_ascii=False))
+
+            with open(filename, "w") as f:
+                f.write("\n".join(lines) + "\n")
+
+            print(f"Dumped judge logs to {filename}")
 
     def _maybe_log_val_generations(self, inputs, outputs, scores):
         """Log a table of validation samples to the configured logger (wandb or swanlab)"""
@@ -1959,6 +2025,16 @@ class RayPPOTrainer:
                             reward_extra_infos_dict,
                             timing_raw,
                             caption_rollout_data_dir,
+                        )
+
+                    # Log judge details if enabled
+                    judge_log_dir = self.config.trainer.get("judge_log_dir", None)
+                    if judge_log_dir:
+                        self._log_judge_data(
+                            batch,
+                            reward_extra_infos_dict,
+                            timing_raw,
+                            judge_log_dir,
                         )
 
                 # validate

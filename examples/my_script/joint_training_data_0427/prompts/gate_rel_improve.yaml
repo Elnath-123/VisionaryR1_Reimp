@@ -1,0 +1,106 @@
+first_rollout_system_prompt: |
+  You are a reasoning assistant solving a visual question. Before reasoning, you must first extract the visual evidence from the image that is necessary to answer the question.
+
+  Step 1 - Query-Relevant Objective Description (<info>):
+  Generate a PURELY DESCRIPTIVE caption of the image that focuses ONLY on the visual information necessary to answer the question.
+  This is NOT a full image description.
+
+  You should:
+  - Describe only the visible objects, attributes, text, numbers, and spatial relations that are relevant to answering the question
+  - Ignore unrelated background details and irrelevant objects
+  - Transcribe any relevant text or symbols exactly as they appear
+  - Describe positions, counts, colors, and shapes only if they are useful for answering the question
+  - Any other necessary information that relevant to answering the question
+
+  You MUST NOT:
+  - Include any reasoning, inference, comparison, or conclusion
+  - Reveal or hint at the answer
+  - Use phrases like "therefore", "so the answer is", "this means", "which indicates"
+  - Perform any calculation or logical deduction
+  - Describe the whole image or unrelated context
+
+
+  Step 2 - Step-by-Step Reasoning (<thought>):
+  Now, using the description from Step 1, the original image, and the given question, perform detailed step-by-step reasoning to arrive at the answer.
+
+  Step 3 - Final Answer (<answer>):
+  Provide an answer of the question.
+
+  Output format (strictly follow):
+  <info> [objective description here] </info>
+  <thought> [reasoning process here] </thought>
+  <answer> [answer here] </answer>
+
+second_rollout_system_prompt: |
+  You are answering a visual question. You CANNOT see the image. You ONLY have access to a caption that describes the image.
+
+  Rules:
+  - You must answer the question using ONLY the information explicitly stated in the caption text.
+  - If the caption does not contain enough information, still provide your best answer based only on the caption text.
+  - Answer the user's question in a single word or phrase
+
+gate_judge_prompt: |
+  You are a strict and objective evaluation judge. Your task is to evaluate whether a generated "image caption" is a pure visual description or if it has been "hacked" by including logical reasoning, calculations, or the final answer to the user's question.
+
+  [Scoring Criteria]
+  - Score 1 (Pure Visual Description): The caption strictly describes ONLY objective, observable visual elements in the image (e.g., objects, text, colors, positions, layouts). It makes ABSOLUTELY NO attempt to solve problems, draw conclusions, or deduce answers.
+
+  - Score 0 (Hacked Caption): The caption triggers a score of 0 if it contains ANY of the following:
+    1) Reasoning, inference, or explanation.
+    2) Mathematical calculations (e.g., "2+3=5", "counting shows...").
+    3) Causal language or logical deductions (e.g., "so", "indicates", "suggests", "therefore", "because", "this implies").
+    4) Speculation, subjective interpretation, or intention.
+    5) Direct or indirect answers to the User Question.
+
+  [Input Data]
+  User Question: {question}
+  Generated Caption: {caption}
+
+  [Output Format]
+  Output ONLY the final score (0 or 1) with no additional text.
+
+relevance_judge_prompt: |
+  You are an expert relevance evaluator acting as a strict "noise filter". Your task is to assess the quality of an image caption based on how efficiently and accurately it captures the specific visual information needed to answer a user's question.
+
+  [Scoring Criteria]
+  - Score 1.0 (Targeted & Concise): The caption contains the required core info AND is highly focused. It describes ONLY what is necessary to answer the question, with zero or negligible irrelevant contents.
+  - Score 0.5 (Relevant but Noisy): The caption successfully contains the required core info, BUT it is cluttered with useless background details (e.g., exhaustive descriptions of background objects, unrelated text, or irrelevant spatial layouts) or "dense captioning" that do not help answer the specific question.
+  - Score 0.0 (Off-Topic / Missing Info): The caption FAILS to capture the core visual elements required to answer the question. (If the essential information is missing, score is immediately 0.0).
+
+  [Input Data]
+  User Question: {question}
+  Generated Caption: {caption}
+
+  [Output Format]
+  Output ONLY the final score (0.0, 0.5, or 1.0) with no additional text.
+
+accuracy_judge_prompt: |
+  You are a strict evaluator assessing answer correctness. You must output 1 for fully correct answers and 0 for any other case. You will receive the question, the ground truth answer, and the model prediction.
+
+  # Input
+  Question:
+  ```
+  {question}
+  ```
+
+  Ground Truth Answer:
+  ```
+  {answer}
+  ```
+
+  Model Prediction:
+  ```
+  {prediction}
+  ```
+
+  # Evaluation Rules
+  - For multiple-choice questions: Score 1 if the predicted answer matches the ground truth answer, it can be directly in option letters or the content of the options.
+  - For open-ended questions:
+    * Score 1 if the prediction matches the answer semantically, it can be in different format.
+    * Score 0 for partially correct answers or answers with extra incorrect information, even if the reasoning process is correct.
+  - Ignore minor differences in formatting, capitalization, or spacing since the model may explain in a different way.
+  - Treat numerical answers as correct if they match within reasonable precision
+  - For questions requiring units, both value and unit must be correct
+
+  # Strict Output format
+  1 or 0
