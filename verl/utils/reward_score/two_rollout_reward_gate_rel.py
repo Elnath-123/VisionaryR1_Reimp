@@ -37,7 +37,8 @@ _JUDGE_EXECUTOR = ThreadPoolExecutor(max_workers=4)
 # Module-level judge config (populated by compute_score from reward_kwargs)
 # ---------------------------------------------------------------------------
 
-_judge_config: dict = {}
+_acc_judge_config: dict = {}
+_caption_judge_config: dict = {}
 
 
 # ---------------------------------------------------------------------------
@@ -142,19 +143,31 @@ def _math_equivalent(pred: str, gt: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# LLM Judge client helper
+# LLM Judge client helpers
 # ---------------------------------------------------------------------------
 
-def _get_openai_client():
+def _get_acc_judge_client():
     return OpenAI(
-        api_key=_judge_config.get("api_key", "EMPTY"),
-        base_url=_judge_config["base_url"],
+        api_key=_acc_judge_config.get("api_key", "EMPTY"),
+        base_url=_acc_judge_config["base_url"],
         http_client=httpx.Client(trust_env=False),
     )
 
 
-def _get_model_name():
-    return _judge_config["model_name"]
+def _get_acc_judge_model_name():
+    return _acc_judge_config["model_name"]
+
+
+def _get_caption_judge_client():
+    return OpenAI(
+        api_key=_caption_judge_config.get("api_key", "EMPTY"),
+        base_url=_caption_judge_config["base_url"],
+        http_client=httpx.Client(trust_env=False),
+    )
+
+
+def _get_caption_judge_model_name():
+    return _caption_judge_config["model_name"]
 
 
 # ---------------------------------------------------------------------------
@@ -201,8 +214,8 @@ def llm_judge_exact_match(predict_str: str, ground_truth: str, question: str = "
     Returns (score, raw_output). Falls back to (0.0, "API_ERROR") on failure.
     """
     try:
-        client = _get_openai_client()
-        model_name = _get_model_name()
+        client = _get_acc_judge_client()
+        model_name = _get_acc_judge_model_name()
     except Exception as e:
         return 0.0, f"CLIENT_ERROR: {e}"
 
@@ -229,15 +242,10 @@ def llm_judge_exact_match(predict_str: str, ground_truth: str, question: str = "
             raw_output = response.choices[0].message.content.strip()
             score = int(raw_output)
             if score in (0, 1):
-                result_str = "correct" if score == 1 else "wrong"
-                print(f"[Acc Judge] predict={repr(predict_str[:80])} gt={repr(ground_truth[:80])} output={repr(raw_output)} result={result_str}")
                 return float(score), raw_output
-            print(f"[Acc Judge] predict={repr(predict_str[:80])} gt={repr(ground_truth[:80])} output={repr(raw_output)} invalid (not 0/1), retry {attempt+1}")
         except ValueError:
-            print(f"[Acc Judge] predict={repr(predict_str[:80])} gt={repr(ground_truth[:80])} output={repr(raw_output)} not parseable, retry {attempt+1}")
             continue
         except Exception as e:
-            print(f"[Acc Judge] predict={repr(predict_str[:80])} gt={repr(ground_truth[:80])} exception={e!r}, fallback to 0.0")
             return 0.0, f"API_ERROR: {e}"
 
     return 0.0, f"EXHAUSTED_RETRIES: last_output={raw_output}"
@@ -261,10 +269,9 @@ def llm_judge_gate(question: str, caption: str, gate_prompt_template: str = None
     prompt = gate_prompt_template.format(question=question, caption=caption)
 
     try:
-        client = _get_openai_client()
-        model_name = _get_model_name()
+        client = _get_caption_judge_client()
+        model_name = _get_caption_judge_model_name()
     except Exception as e:
-        print(f"[Gate Judge] CLIENT_ERROR: {e}, fail-open returning 1.0")
         return 1.0, f"CLIENT_ERROR: {e}"
 
     raw_output = ""
@@ -282,18 +289,12 @@ def llm_judge_gate(question: str, caption: str, gate_prompt_template: str = None
             raw_output = response.choices[0].message.content.strip()
             score = int(raw_output)
             if score in (0, 1):
-                result_str = "pure" if score == 1 else "hacked"
-                print(f"[Gate Judge] question={repr(question[:60])} caption={repr(caption[:80])} output={repr(raw_output)} result={result_str}")
                 return float(score), raw_output
-            print(f"[Gate Judge] output={repr(raw_output)} invalid (not 0/1), retry {attempt+1}")
         except ValueError:
-            print(f"[Gate Judge] output={repr(raw_output)} not parseable, retry {attempt+1}")
             continue
         except Exception as e:
-            print(f"[Gate Judge] exception={e!r}, fail-open returning 1.0")
             return 1.0, f"API_ERROR: {e}"
 
-    print(f"[Gate Judge] exhausted retries, fail-open returning 1.0")
     return 1.0, f"EXHAUSTED_RETRIES: last_output={raw_output}"
 
 
@@ -320,10 +321,9 @@ def llm_judge_relevance(
     prompt_text = relevance_prompt_template.format(question=question, caption=caption)
 
     try:
-        client = _get_openai_client()
-        model_name = _get_model_name()
+        client = _get_caption_judge_client()
+        model_name = _get_caption_judge_model_name()
     except Exception as e:
-        print(f"[Relevance Judge] CLIENT_ERROR: {e}, fail-to-moderate returning 0.5")
         return 0.5, f"CLIENT_ERROR: {e}"
 
     # Build message content (multimodal if image available)
@@ -350,18 +350,12 @@ def llm_judge_relevance(
             raw_output = response.choices[0].message.content.strip()
             score = float(raw_output)
             if score in (0.0, 0.5, 1.0):
-                result_map = {0.0: "off-topic", 0.5: "noisy", 1.0: "targeted"}
-                print(f"[Relevance Judge] question={repr(question[:60])} caption={repr(caption[:80])} output={repr(raw_output)} result={result_map[score]}")
                 return score, raw_output
-            print(f"[Relevance Judge] output={repr(raw_output)} invalid (not 0.0/0.5/1.0), retry {attempt+1}")
         except (ValueError, TypeError):
-            print(f"[Relevance Judge] output={repr(raw_output)} not parseable, retry {attempt+1}")
             continue
         except Exception as e:
-            print(f"[Relevance Judge] exception={e!r}, fail-to-moderate returning 0.5")
             return 0.5, f"API_ERROR: {e}"
 
-    print(f"[Relevance Judge] exhausted retries, fail-to-moderate returning 0.5")
     return 0.5, f"EXHAUSTED_RETRIES: last_output={raw_output}"
 
 
@@ -433,7 +427,7 @@ def compute_exact_match_reward(ans: str, gt: str, question: str = "", accuracy_p
         if reward == 1.0:
             return reward, "rule_match=exact|result=correct"
 
-    use_llm_judge = _judge_config.get("use_llm_judge", True)
+    use_llm_judge = _acc_judge_config.get("use_llm_judge", True)
     if reward == 0.0 and use_llm_judge:
         score, raw_output = llm_judge_exact_match(ans, gt, question=question, accuracy_prompt_template=accuracy_prompt_template)
         result_str = "correct" if score == 1.0 else "wrong"
@@ -502,7 +496,6 @@ def compute_accuracy_reward(ans: str, gt_ans: str, **kwargs) -> tuple[float, str
         return compute_exact_match_reward(ans, gt, question=kwargs.get("question", ""), accuracy_prompt_template=accuracy_prompt_template)
 
     except Exception as e:
-        print(f"Error in compute_accuracy_reward for problem_type '{problem_type}': {e}")
         return 0.0, f"exception: {e}"
 
 
@@ -556,8 +549,10 @@ def compute_score(
     caption_relevance_weight: float = 0.5,
     caption_accuracy_weight: float = 0.5,
     prompt_config_file: str = "",
-    openai_base_url: str = "http://10.52.100.14:8000/v1",
-    openai_model_name: str = "Qwen3-VL-32B-Instruct",
+    acc_judge_base_url: str = "http://10.52.100.14:8000/v1",
+    acc_judge_model_name: str = "Qwen3.5-27B",
+    caption_judge_base_url: str = "http://10.52.100.14:8000/v1",
+    caption_judge_model_name: str = "Qwen3-VL-32B-Instruct",
     openai_api_key: str = "EMPTY",
     use_llm_judge: bool = True,
     **kwargs,
@@ -566,11 +561,14 @@ def compute_score(
 
     Returns dict with structured scores AND judge detail fields for logging.
     """
-    global _judge_config
-    _judge_config["base_url"] = openai_base_url
-    _judge_config["model_name"] = openai_model_name
-    _judge_config["api_key"] = openai_api_key
-    _judge_config["use_llm_judge"] = use_llm_judge
+    global _acc_judge_config, _caption_judge_config
+    _acc_judge_config["base_url"] = acc_judge_base_url
+    _acc_judge_config["model_name"] = acc_judge_model_name
+    _acc_judge_config["api_key"] = openai_api_key
+    _acc_judge_config["use_llm_judge"] = use_llm_judge
+    _caption_judge_config["base_url"] = caption_judge_base_url
+    _caption_judge_config["model_name"] = caption_judge_model_name
+    _caption_judge_config["api_key"] = openai_api_key
 
     extra_info = extra_info or {}
 

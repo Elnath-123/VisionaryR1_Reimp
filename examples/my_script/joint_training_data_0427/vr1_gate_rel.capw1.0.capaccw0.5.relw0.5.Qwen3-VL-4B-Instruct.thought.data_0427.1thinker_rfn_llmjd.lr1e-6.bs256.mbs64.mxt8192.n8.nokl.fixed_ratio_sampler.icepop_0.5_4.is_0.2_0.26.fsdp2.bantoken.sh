@@ -3,14 +3,16 @@
 # the optimized model may not be suitable. In this case, set this value to 0 to disable the optimized model.
 export http_proxy="http://agent.baidu.com:8891"
 export https_proxy="http://agent.baidu.com:8891"
-export no_proxy="baidu.com,baidubce.com,localhost,127.0.0.1,bj.bcebos.com,gz.bcebos.com,10.0.0.0/8,10.52.100.14"
+export no_proxy="baidu.com,baidubce.com,localhost,127.0.0.1,bj.bcebos.com,gz.bcebos.com,10.0.0.0/8,10.52.106.152"
 
 export MASTER_PORT=12121
 export WANDB_API_KEY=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
 
 OPENAI_API_KEY="EMPTY"
-OPENAI_BASE_URL="http://10.52.100.14:8000/v1"
-OPENAI_MODEL_NAME="Qwen3-VL-32B-Instruct"
+ACC_JUDGE_BASE_URL="http://10.52.106.152:8000/v1"
+ACC_JUDGE_MODEL_NAME="Qwen3.5-27B"
+CAPTION_JUDGE_BASE_URL="http://10.52.106.152:8001/v1"
+CAPTION_JUDGE_MODEL_NAME="Qwen3-VL-32B-Instruct"
 USE_LLM_JUDGE=True
 
 # train_files=${dataset_base_dir}/visionary_r1_filtered_easy_samples_qwen3vl4binstruct.parquet
@@ -196,8 +198,10 @@ python3 -m verl.trainer.main_ppo \
     +custom_reward_function.reward_kwargs.caption_relevance_weight=0.5 \
     +custom_reward_function.reward_kwargs.caption_accuracy_weight=0.5 \
     +custom_reward_function.reward_kwargs.prompt_config_file=${prompt_config_file} \
-    +custom_reward_function.reward_kwargs.openai_base_url=${OPENAI_BASE_URL} \
-    +custom_reward_function.reward_kwargs.openai_model_name=${OPENAI_MODEL_NAME} \
+    +custom_reward_function.reward_kwargs.acc_judge_base_url=${ACC_JUDGE_BASE_URL} \
+    +custom_reward_function.reward_kwargs.acc_judge_model_name=${ACC_JUDGE_MODEL_NAME} \
+    +custom_reward_function.reward_kwargs.caption_judge_base_url=${CAPTION_JUDGE_BASE_URL} \
+    +custom_reward_function.reward_kwargs.caption_judge_model_name=${CAPTION_JUDGE_MODEL_NAME} \
     +custom_reward_function.reward_kwargs.openai_api_key=${OPENAI_API_KEY} \
     +custom_reward_function.reward_kwargs.use_llm_judge=${USE_LLM_JUDGE} \
     +algorithm.prompt_config_file=${prompt_config_file} \
